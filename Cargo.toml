@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = ["crates/optikit", "crates/init", "crates/shell", "crates/apps", "crates/dexvm"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+libc = "0.2"
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+miniz_oxide = "0.8"
+optikit = { path = "crates/optikit" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
