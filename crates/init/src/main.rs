@@ -12,7 +12,7 @@ use std::ffi::CString;
 use std::fs;
 use std::io::Write;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::fs::{chown, PermissionsExt};
+use std::os::unix::fs::{chown, MetadataExt, PermissionsExt};
 
 pub const SYSTEM: u32 = 1000;
 pub const GRAPHICS: u32 = 1003;
@@ -49,6 +49,25 @@ fn dir(path: &str, uid: u32, gid: u32, mode: u32) {
     let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
 }
 
+/// Gives files that came with the disk image to the media group. What apps
+/// create belongs to it already and is skipped.
+fn adopt_media(dir: &str) {
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let (Ok(m), Some(path)) = (e.metadata(), e.path().to_str().map(String::from)) else { continue };
+        if m.gid() == MEDIA || m.is_symlink() {
+            continue;
+        }
+        let r = chown(&path, None, Some(MEDIA))
+            .and_then(|_| fs::set_permissions(&path, fs::Permissions::from_mode(if m.is_dir() { 0o2775 } else { 0o664 })));
+        if let Err(e) = r {
+            log(&format!("{path}: {e}"));
+        }
+        if m.is_dir() {
+            adopt_media(&path);
+        }
+    }
+}
+
 fn mounts() {
     use libc::{MS_NODEV, MS_NOEXEC, MS_NOSUID};
     let safe = MS_NODEV | MS_NOEXEC | MS_NOSUID;
@@ -79,6 +98,7 @@ fn mounts() {
     dir("/data/app", 0, 0, 0o755);
     dir("/data/data", 0, 0, 0o711);
     dir("/data/media", 0, MEDIA, 0o2775);
+    adopt_media("/data/media");
 }
 
 /// Compressed swap in RAM, half the size of memory.

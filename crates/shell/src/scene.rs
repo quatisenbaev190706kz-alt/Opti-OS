@@ -21,8 +21,9 @@ const MONTHS_EN: [&str; 12] = [
 const DAYS_RU: [&str; 7] = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"];
 const DAYS_EN: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
-/// Half-size copy of a window for the recents screen.
-pub fn thumbnail(s: &Shm) -> Rc<Image> {
+/// Half-size copy of a window for the recents screen. The app has not drawn
+/// below `seen`, where the keyboard was; its background continues there.
+pub fn thumbnail(s: &Shm, seen: i32) -> Rc<Image> {
     let (w, h) = (s.w / 2, s.h / 2);
     let p = s.pixels();
     let mut px = Vec::with_capacity((w * h) as usize);
@@ -35,6 +36,11 @@ pub fn thumbnail(s: &Shm) -> Rc<Image> {
             let g: u32 = q.iter().map(|c| c & 0x00ff00).sum::<u32>() >> 2 & 0x00ff00;
             px.push(rb | g);
         }
+    }
+    if let Some(i) = ((seen / 2 - 1) * w).try_into().ok().filter(|_| seen < s.h) {
+        let i: usize = i;
+        let c = px[i];
+        px[i..].fill(c);
     }
     Rc::new(Image { w, h, px, alpha: false })
 }
@@ -88,6 +94,9 @@ impl Shell {
             ui.label(r.inset(20.0, 0.0), 0.5, Font::Regular, 14.0, ui.th.bg, &s);
         }
         ui.enabled = true;
+        if !modal {
+            return; // a menu opened just now must not get the tap that opened it
+        }
         if let Some(id) = self.ask_remove.clone() {
             self.draw_remove(ui, &id);
         }
@@ -330,7 +339,7 @@ impl Shell {
         let tiles = [
             (if dark { Icon::Moon } else { Icon::Sun }, ui.t("Тёмная тема", "Dark theme"), dark),
             (Icon::Globe, if ru { "Русский" } else { "English" }, false),
-            (Icon::Lock, ui.t("Заблокировать", "Lock"), false),
+            (Icon::Lock, ui.t("Блокировка", "Lock"), false),
             (Icon::Power, ui.t("Питание", "Power"), false),
         ];
         for (i, (icon, name, on)) in tiles.into_iter().enumerate() {
@@ -437,7 +446,7 @@ impl Shell {
         let items = [
             (Icon::Power, ui.t("Выключить", "Power off")),
             (Icon::Restart, ui.t("Перезагрузить", "Restart")),
-            (Icon::Lock, ui.t("Заблокировать", "Lock")),
+            (Icon::Lock, ui.t("Блокировка", "Lock")),
         ];
         for (i, (icon, s)) in items.into_iter().enumerate() {
             let r = R::new(card.x, card.y + 12.0 + i as f32 * 56.0, card.w, 56.0);
@@ -450,7 +459,7 @@ impl Shell {
                 }
             }
         }
-        if ui.input.phase == Phase::Up && !card.has(ui.input.start) {
+        if ui.tapped_outside(card) {
             self.power_menu = false;
         }
     }

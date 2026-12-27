@@ -44,6 +44,8 @@ pub struct Task {
     pub thumb: Option<Rc<Image>>,
     keyboard: bool,
     kb_hidden: bool,
+    /// Russian or Latin letters; every app keeps its own choice.
+    kb_ru: bool,
     shown: bool,
     pub frozen: bool,
     freeze_at: Option<u64>,
@@ -358,6 +360,8 @@ impl Shell {
                 thumb: None,
                 keyboard: false,
                 kb_hidden: false,
+                // Commands are in Latin letters.
+                kb_ru: self.cfg.ru && id != "term",
                 shown: true,
                 frozen: false,
                 freeze_at: None,
@@ -366,6 +370,9 @@ impl Shell {
             self.to_init(InitMsg::Launch { app: id.into() });
         }
         self.front = Some(id.into());
+        if let Some(t) = self.task(id) {
+            self.kb.ru = t.kb_ru;
+        }
         self.app_y = Glide { at: self.size.1 * 0.3, to: 0.0 };
         self.dirty = true;
     }
@@ -386,11 +393,13 @@ impl Shell {
     }
 
     fn hide_task(&mut self, app: &str) {
+        let ru = self.kb.ru;
         self.tell(app, ShellMsg::Visible { on: false });
         if let Some(t) = self.task_mut(app) {
             t.shown = false;
             t.ready = false;
             t.owes_done = false;
+            t.kb_ru = ru;
             t.freeze_at = Some(sys::now_ms() + PAUSE_GRACE_MS);
         }
     }
@@ -401,9 +410,10 @@ impl Shell {
             self.recents = recents;
             return;
         };
+        let keys = if self.keyboard_up() { self.dp(keyboard::HEIGHT) } else { 0 };
         if let Some(t) = self.task_mut(&f) {
             if let (true, Some(s)) = (t.ready, &t.shm) {
-                t.thumb = Some(scene::thumbnail(s));
+                t.thumb = Some(scene::thumbnail(s, s.h - keys));
             }
         }
         self.recents = recents;

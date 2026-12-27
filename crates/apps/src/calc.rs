@@ -99,6 +99,11 @@ pub fn show(v: f64) -> String {
     s.replace('.', ",").replace('-', "−")
 }
 
+/// Expressions use a comma inside; English shows a point.
+fn point(ru: bool, s: &str) -> String {
+    if ru { s.into() } else { s.replace(',', ".") }
+}
+
 impl Calc {
     fn press(&mut self, k: char) {
         let op = matches!(k, '+' | '−' | '×' | '÷');
@@ -192,16 +197,17 @@ impl App for Calc {
         while ui.width(Font::Light, sz, &e) > w - 48.0 {
             e.remove(0);
         }
+        let e = point(ui.ru, &e);
         ui.text(w - 24.0 - ui.width(Font::Light, sz, &e), base, Font::Light, sz, th.ink, &e);
         let live = eval(&self.expr).map(show).filter(|r| !self.done && *r != self.expr);
         if let Some(r) = live {
-            let s = format!("= {r}");
+            let s = point(ui.ru, &format!("= {r}"));
             ui.text(w - 24.0 - ui.width(Font::Regular, 22.0, &s), base + 36.0, Font::Regular, 22.0, th.mark, &s);
         }
         let room = ((base - sz - 24.0) / 26.0).max(0.0) as usize;
         for (i, (a, b)) in self.history.iter().rev().take(room).enumerate() {
             let r = R::new(24.0, base - sz - 34.0 - i as f32 * 26.0, w - 48.0, 24.0);
-            ui.label(r, 1.0, Font::Regular, 15.0, th.dim, &format!("{a} = {b}"));
+            ui.label(r, 1.0, Font::Regular, 15.0, th.dim, &point(ui.ru, &format!("{a} = {b}")));
         }
 
         const KEYS: [char; 20] =
@@ -221,7 +227,7 @@ impl App for Calc {
             if k == '⌫' {
                 ui.icon(Icon::Backspace, r.cx(), r.cy(), 26.0, fg);
             } else {
-                let s = if k == '(' { "( )".to_string() } else { k.to_string() };
+                let s = if k == '(' { "( )".to_string() } else { point(ui.ru, &k.to_string()) };
                 ui.label(r, 0.5, Font::Regular, 26.0, fg, &s);
             }
             if ui.tapped(r) {

@@ -292,6 +292,12 @@ impl<'a> Ui<'a> {
             && self.inside_clip(i.start)
     }
 
+    /// Closes menus. The end of the long press that opened one does not count.
+    pub fn tapped_outside(&self, r: R) -> bool {
+        let i = &self.input;
+        self.enabled && i.phase == Phase::Up && !i.dragged && !i.long_fired && !r.has(i.start)
+    }
+
     pub fn long_pressed(&mut self, r: R) -> bool {
         if !self.pressed(r) {
             return false;
@@ -383,7 +389,8 @@ impl<'a> Ui<'a> {
             bg = mix(bg, fg, 0.18);
         }
         self.card(r, r.h.min(48.0) / 2.0, bg);
-        self.label(r.inset(12.0, 0.0), 0.5, Font::Bold, 15.0, fg, s);
+        // A narrow button gives the room to its text.
+        self.label(r.inset((r.w / 12.0).min(12.0), 0.0), 0.5, Font::Bold, 15.0, fg, s);
         self.tapped(r)
     }
 
@@ -464,7 +471,7 @@ impl<'a> Ui<'a> {
             out = Some(true);
         }
         self.th = keep;
-        if self.input.phase == Phase::Up && !self.input.dragged && !r.has(self.input.start) {
+        if self.tapped_outside(r) {
             out = Some(false);
         }
         self.enabled = en;
@@ -604,6 +611,22 @@ mod tests {
         i.pointer(Phase::Up, 50.0, 80.0, 50);
         let ui = Ui::new(&mut i, crate::theme::LIGHT, true, (360.0, 640.0), 1.0, 50);
         assert!(!ui.tapped(r));
+    }
+
+    #[test]
+    fn long_press_opens_a_menu_and_letting_go_keeps_it() {
+        let mut i = Input::default();
+        let (icon, menu) = (R::new(0.0, 0.0, 100.0, 100.0), R::new(0.0, 300.0, 300.0, 100.0));
+        i.pointer(Phase::Down, 50.0, 50.0, 0);
+        let mut ui = Ui::new(&mut i, crate::theme::LIGHT, true, (360.0, 640.0), 1.0, 500);
+        assert!(ui.long_pressed(icon));
+        i.pointer(Phase::Up, 50.0, 50.0, 800);
+        let ui = Ui::new(&mut i, crate::theme::LIGHT, true, (360.0, 640.0), 1.0, 800);
+        assert!(!ui.tapped_outside(menu) && !ui.tapped(icon));
+        i.pointer(Phase::Down, 50.0, 50.0, 900);
+        i.pointer(Phase::Up, 50.0, 50.0, 950);
+        let ui = Ui::new(&mut i, crate::theme::LIGHT, true, (360.0, 640.0), 1.0, 950);
+        assert!(ui.tapped_outside(menu));
     }
 
     #[test]

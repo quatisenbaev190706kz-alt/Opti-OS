@@ -23,6 +23,8 @@ pub struct Notes {
     dirty: bool,
     edited: u64,
     asking: bool,
+    /// The last attempt to save did not work; the next one comes with the next event.
+    failed: bool,
 }
 
 impl Notes {
@@ -40,6 +42,7 @@ impl Notes {
             dirty: false,
             edited: 0,
             asking: false,
+            failed: false,
         };
         n.reload();
         n
@@ -79,6 +82,7 @@ impl Notes {
             optikit::log!("notes: {path}: {e}");
             self.dirty = true;
         }
+        self.failed = self.dirty;
     }
 
     fn close(&mut self) {
@@ -179,7 +183,7 @@ impl Notes {
 }
 
 impl App for Notes {
-    fn frame(&mut self, ui: &mut Ui, _cx: &mut Ctx) {
+    fn frame(&mut self, ui: &mut Ui, cx: &mut Ctx) {
         ui.fill(R::new(0.0, 0.0, ui.size.0, ui.size.1), ui.th.bg);
         if self.open.is_some() {
             self.editor(ui);
@@ -189,7 +193,11 @@ impl App for Notes {
         if self.dirty {
             let idle = ui.now.saturating_sub(self.edited);
             if idle >= SAVE_AFTER_MS || ui.input.phase == Phase::Down {
+                let known = self.failed;
                 self.save();
+                if self.failed && !known {
+                    cx.toast(ui.t("Не удалось сохранить заметку", "The note could not be saved"));
+                }
             } else {
                 ui.animate(SAVE_AFTER_MS - idle);
             }
