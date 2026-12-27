@@ -6,7 +6,8 @@ use std::rc::Rc;
 
 pub struct Dex {
     data: Vec<u8>,
-    pub strings: Vec<Rc<[u16]>>,
+    /// string index -> offset of its text; decoded when it is needed
+    strings: Vec<u32>,
     /// type index -> descriptor
     pub types: Vec<Rc<str>>,
     /// proto index -> "(II)V"
@@ -95,8 +96,9 @@ impl Cur<'_> {
 }
 
 /// Modified UTF-8: each UTF-16 unit is encoded on its own, NUL as two bytes.
+/// Decodes Java's variant of UTF-8 up to the terminating zero.
 fn mutf8(b: &[u8]) -> Rc<[u16]> {
-    let mut v = Vec::with_capacity(b.len());
+    let mut v = Vec::new();
     let mut i = 0;
     let at = |i: usize| b.get(i).copied().unwrap_or(0) as u16;
     while i < b.len() && b[i] != 0 {
@@ -116,6 +118,14 @@ fn mutf8(b: &[u8]) -> Rc<[u16]> {
 }
 
 impl Dex {
+    pub fn string_count(&self) -> usize {
+        self.strings.len()
+    }
+
+    pub fn utf16(&self, i: u32) -> Rc<[u16]> {
+        mutf8(self.data.get(self.strings[i as usize] as usize..).unwrap_or_default())
+    }
+
     pub fn parse(data: Vec<u8>) -> Res<Dex> {
         let b = &data[..];
         if !b.starts_with(b"dex\n") {
@@ -127,10 +137,11 @@ impl Dex {
         for i in 0..n {
             let mut c = Cur { b, o: u32_at(b, o + 4 * i)? as usize };
             c.uleb()?;
-            strings.push(mutf8(b.get(c.o..).ok_or("truncated file")?));
+            strings.push(c.o as u32);
         }
         let text = |i: u32| -> Res<String> {
-            Ok(String::from_utf16_lossy(strings.get(i as usize).ok_or("bad string index")?))
+            let o = *strings.get(i as usize).ok_or("bad string index")? as usize;
+            Ok(String::from_utf16_lossy(&mutf8(b.get(o..).ok_or("truncated file")?)))
         };
         let (n, o) = table(0x40)?;
         let types: Vec<Rc<str>> = (0..n).map(|i| Ok(text(u32_at(b, o + 4 * i)?)?.into())).collect::<Res<_>>()?;
@@ -163,7 +174,7 @@ impl Dex {
     }
 
     pub fn string(&self, i: u32) -> String {
-        String::from_utf16_lossy(&self.strings[i as usize])
+        String::from_utf16_lossy(&self.utf16(i))
     }
 
     pub fn class(&self, def: usize) -> Res<RawClass> {

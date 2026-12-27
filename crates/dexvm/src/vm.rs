@@ -210,7 +210,7 @@ impl Vm {
                 types: vec![None; dex.types.len()],
                 methods: vec![None; dex.methods.len()],
                 fields: vec![None; dex.fields.len()],
-                strings: vec![0; dex.strings.len()],
+                strings: vec![0; dex.string_count()],
                 dex,
             })
             .collect();
@@ -537,7 +537,7 @@ impl Vm {
         if r != 0 {
             return r;
         }
-        let s = self.dexes[d].dex.strings[i as usize].clone();
+        let s = self.dexes[d].dex.utf16(i);
         let r = self.intern(s);
         self.dexes[d].strings[i as usize] = r;
         r

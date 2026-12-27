@@ -70,6 +70,8 @@ class Qmp:
 
 def start(extra):
     os.makedirs(RUN, exist_ok=True)
+    if subprocess.run(["fuser", "-s", ROOT + "/out/data.img"], stderr=subprocess.DEVNULL).returncode == 0:
+        sys.exit("already running (out/data.img is in use)")
     log = RUN + "/serial.log"
     open(log, "w").close()
     env = dict(os.environ, APPEND=os.environ.get("APPEND", "loglevel=7"))
@@ -97,7 +99,12 @@ def main():
         return start(a)
     if cmd == "stop":
         try:
-            os.kill(int(open(RUN + "/pid").read()), signal.SIGTERM)
+            pid = int(open(RUN + "/pid").read())
+            os.kill(pid, signal.SIGTERM)
+            # It holds the disk image until it is really gone.
+            for _ in range(50):
+                time.sleep(0.1)
+                os.kill(pid, 0)
         except (OSError, ValueError):
             pass
         return
