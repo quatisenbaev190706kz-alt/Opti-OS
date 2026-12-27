@@ -18,7 +18,8 @@ enum Dialog {
     None,
     Actions(usize),
     Delete(usize),
-    NewFolder(TextEdit),
+    /// Asks for a name: for a new folder, or a new one for the named entry.
+    Name(Option<String>, TextEdit),
 }
 
 pub struct Files {
@@ -117,14 +118,16 @@ impl Files {
                 let i = *i;
                 let e = &self.list[i];
                 ui.scrim(0.45);
-                let r = R::new(0.0, h - 188.0, w, 188.0);
+                let r = R::new(0.0, h - 244.0, w, 244.0);
                 ui.card(R::new(0.0, r.y, w, r.h + 24.0), 24.0, ui.th.surface);
                 ui.label(R::new(20.0, r.y + 14.0, w - 40.0, 32.0), 0.0, Font::Bold, 17.0, ui.th.ink, &e.name);
                 let open = if e.name.ends_with(".apk") { ui.t("Установить", "Install") } else { ui.t("Открыть", "Open") };
                 if ui.row(R::new(0.0, r.y + 56.0, w, 56.0), Some(Icon::Next), open, "") {
                     self.dialog = Dialog::None;
                     self.open(i, ui, cx);
-                } else if ui.row(R::new(0.0, r.y + 112.0, w, 56.0), Some(Icon::Trash), ui.t("Удалить", "Delete"), "") {
+                } else if ui.row(R::new(0.0, r.y + 112.0, w, 56.0), Some(Icon::Notes), ui.t("Переименовать", "Rename"), "") {
+                    self.dialog = Dialog::Name(Some(e.name.clone()), TextEdit::new(&e.name));
+                } else if ui.row(R::new(0.0, r.y + 168.0, w, 56.0), Some(Icon::Trash), ui.t("Удалить", "Delete"), "") {
                     self.dialog = Dialog::Delete(i);
                 } else if ui.tapped(R::new(0.0, 0.0, w, r.y)) {
                     self.dialog = Dialog::None;
@@ -152,12 +155,15 @@ impl Files {
                     None => {}
                 }
             }
-            Dialog::NewFolder(t) => {
+            Dialog::Name(old, t) => {
                 t.typing(ui.input, false);
                 ui.scrim(0.45);
                 let r = R::new(24.0, (h - 196.0) / 2.0, w - 48.0, 196.0);
                 ui.card(r, 24.0, ui.th.surface);
-                let title = ui.t("Новая папка", "New folder");
+                let (title, yes) = match old {
+                    Some(_) => (ui.t("Переименовать", "Rename"), ui.t("Готово", "Done")),
+                    None => (ui.t("Новая папка", "New folder"), ui.t("Создать", "Create")),
+                };
                 ui.label(R::new(r.x + 24.0, r.y + 18.0, r.w - 48.0, 30.0), 0.0, Font::Bold, 19.0, ui.th.ink, title);
                 let f = R::new(r.x + 20.0, r.y + 62.0, r.w - 40.0, 48.0);
                 ui.card(f, 14.0, ui.th.bg);
@@ -165,11 +171,23 @@ impl Files {
                 let b = R::new(r.x + 20.0, r.bottom() - 64.0, r.w - 40.0, 44.0);
                 let cancel = ui.button(b.cell(2, 1, 0, 0, 10.0), ui.t("Отмена", "Cancel"), false);
                 let enter = ui.input.key == Some(optikit::Key::Enter);
-                let ok = ui.button(b.cell(2, 1, 1, 0, 10.0), ui.t("Создать", "Create"), true) || enter;
+                let ok = ui.button(b.cell(2, 1, 1, 0, 10.0), yes, true) || enter;
                 if ok && !t.s.trim().is_empty() {
                     let name = t.s.trim().replace('/', "_");
-                    if let Err(e) = fs::create_dir(self.path.join(name)) {
-                        cx.toast(&e.to_string());
+                    let to = self.path.join(&name);
+                    let r = match old {
+                        Some(old) if *old == name => Ok(()),
+                        // Renaming onto a file would silently replace it.
+                        Some(_) if to.symlink_metadata().is_ok() => Err(std::io::ErrorKind::AlreadyExists.into()),
+                        Some(old) => fs::rename(self.path.join(old), to),
+                        None => fs::create_dir(to),
+                    };
+                    match r {
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                            return cx.toast(ui.t("Такое имя уже занято", "This name is already taken"));
+                        }
+                        Err(e) => cx.toast(&e.to_string()),
+                        Ok(()) => {}
                     }
                     self.dialog = Dialog::None;
                     self.reload();
@@ -199,7 +217,7 @@ impl App for Files {
             return;
         }
         if ui.header_icon(Icon::Plus, 0) {
-            self.dialog = Dialog::NewFolder(TextEdit::new(""));
+            self.dialog = Dialog::Name(None, TextEdit::new(""));
         }
         let (total, free) = sys::disk(MEDIA);
         let used = total - free;
