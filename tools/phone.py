@@ -5,7 +5,7 @@
   phone.py stop                   kill the emulator
   phone.py do CMD ARGS...         commands separated by "+", in dp:
       tap X Y | hold X Y | swipe X0 Y0 X1 Y1 [MS] | key NAME... | type TEXT
-      shot FILE.png | wait SECONDS
+      shot FILE.png | wait SECONDS | cable in|out
 """
 import json
 import os
@@ -60,7 +60,7 @@ class Qmp:
 
     def type(self, text):
         special = {" ": "spc", ".": "dot", ",": "comma", "/": "slash", "-": "minus", "\n": "ret", "=": "equal",
-                   ">": "shift-dot", "*": "shift-8", "+": "shift-equal", "|": "shift-backslash", "'": "apostrophe"}
+                   ">": "shift-dot", ":": "shift-semicolon", "_": "shift-minus", "?": "shift-slash", "&": "shift-7", "*": "shift-8", "+": "shift-equal", "|": "shift-backslash", "'": "apostrophe"}
         for c in text:
             self.key(special.get(c) or (f"shift-{c.lower()}" if c.isupper() else c))
 
@@ -134,6 +134,8 @@ def main():
             q.type(" ".join(v))
         elif op == "shot":
             q.shot(v[0])
+        elif op == "cable":
+            q("set_link", name="net", up=v[0] == "in")
         elif op == "wait":
             time.sleep(float(v[0]))
         else:

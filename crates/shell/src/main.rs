@@ -11,7 +11,7 @@ use input::Ev;
 use keyboard::{Keyboard, Typed};
 use optikit::app::PAUSE_GRACE_MS;
 use optikit::geom::Rect;
-use optikit::proto::{self, AppMsg, InitEvt, InitMsg, ShellMsg};
+use optikit::proto::{self, AppMsg, InitEvt, InitMsg, NetEvt, NetMsg, ShellMsg};
 use optikit::raster::Canvas;
 use optikit::scene::{self as list, Cmd, Damage, Image, Op};
 use optikit::sys::{self, Conn, Shm};
@@ -32,6 +32,8 @@ pub struct AppInfo {
     pub icon: Option<Icon>,
     pub hue: u32,
     pub removable: bool,
+    /// Network permission, as in `InitEvt::Packages`.
+    net: char,
 }
 
 pub struct Task {
@@ -84,6 +86,11 @@ pub struct Config {
     pub tz: i32,
     /// seconds until the screen switches off, 0 = never
     pub timeout: u32,
+    pub net: bool,
+    /// host:port of an HTTP proxy, or empty
+    proxy: String,
+    /// name servers instead of those the network offers
+    dns: String,
 }
 
 /// A position that glides towards its target.
@@ -112,6 +119,10 @@ impl Glide {
 pub struct Shell {
     display: drm::Display,
     init: Conn,
+    /// opti-net, or when to look for it again
+    net: Result<Conn, u64>,
+    /// as in `NetEvt::Status`
+    pub net_state: u8,
     pub dens: f32,
     /// screen size, dp
     pub size: (f32, f32),
@@ -163,6 +174,9 @@ fn load_config() -> Config {
         ru: get("ru") != Some("0"),
         tz: get("tz").and_then(|v| v.parse().ok()).unwrap_or(0),
         timeout: get("timeout").and_then(|v| v.parse().ok()).unwrap_or(60),
+        net: get("net") != Some("0"),
+        proxy: get("proxy").unwrap_or("").into(),
+        dns: get("dns").unwrap_or("").into(),
     }
 }
 
@@ -174,6 +188,7 @@ fn builtin() -> Vec<AppInfo> {
         icon: Some(icon),
         hue,
         removable: false,
+        net: '-',
     };
     vec![
         a("clock", "Часы", "Clock", Icon::Clock, 0xff1b3f8f),
@@ -202,6 +217,8 @@ impl Shell {
             shadow: vec![0; (w * h) as usize],
             display,
             init,
+            net: Err(0),
+            net_state: 0,
             dens,
             cfg,
             apps: builtin(),
@@ -305,7 +322,10 @@ impl Shell {
 
     fn save_config(&self) {
         let c = &self.cfg;
-        let s = format!("dark={}\nru={}\ntz={}\ntimeout={}\n", c.dark as u8, c.ru as u8, c.tz, c.timeout);
+        let s = format!(
+            "dark={}\nru={}\ntz={}\ntimeout={}\nnet={}\nproxy={}\ndns={}\n",
+            c.dark as u8, c.ru as u8, c.tz, c.timeout, c.net as u8, c.proxy, c.dns
+        );
         let tmp = format!("{CONFIG}.tmp");
         if let Err(e) = std::fs::write(&tmp, s).and_then(|_| std::fs::rename(&tmp, CONFIG)) {
             optikit::log!("shell: settings: {e}");
@@ -324,6 +344,18 @@ impl Shell {
             }
             "tz" => self.cfg.tz = value.parse().unwrap_or(0).clamp(-720, 840),
             "timeout" => self.cfg.timeout = value.parse().unwrap_or(60),
+            "net" | "proxy" | "dns" => {
+                let v: String = value.chars().filter(|c| !c.is_control()).take(200).collect();
+                match key {
+                    "net" => self.cfg.net = v == "1",
+                    "proxy" => self.cfg.proxy = v.trim().into(),
+                    _ => self.cfg.dns = v.trim().into(),
+                }
+                self.save_config();
+                self.configure_net();
+                self.dirty = true;
+                return;
+            }
             _ => return,
         }
         self.save_config();
@@ -738,6 +770,36 @@ impl Shell {
         }
     }
 
+    // --- network ---
+
+    fn configure_net(&self) {
+        if let Ok(c) = &self.net {
+            let m = NetMsg::Config { on: self.cfg.net, proxy: self.cfg.proxy.clone(), dns: self.cfg.dns.clone() };
+            let _ = proto::send(c, &m, None);
+        }
+    }
+
+    fn find_net(&mut self, now: u64) {
+        let c = Conn::connect(proto::NET_SOCK).and_then(|c| proto::send(&c, &NetMsg::Watch {}, None).map(|_| c));
+        // It starts at the same time as the shell, or again after a crash.
+        self.net = c.map_err(|_| now + 300);
+        self.configure_net();
+    }
+
+    fn on_net(&mut self, r: std::io::Result<Option<Vec<u8>>>) {
+        let state = match r {
+            Ok(Some(b)) => match proto::decode(&b) {
+                Some(NetEvt::Status { state, .. }) => state,
+                _ => return,
+            },
+            _ => {
+                self.net = Err(sys::now_ms() + 300);
+                0
+            }
+        };
+        self.dirty |= std::mem::replace(&mut self.net_state, state) != state;
+    }
+
     // --- messages ---
 
     fn on_init(&mut self, e: InitEvt) {
@@ -755,7 +817,8 @@ impl Shell {
             InitEvt::Packages { list } => {
                 self.apps.retain(|a| !a.removable);
                 const HUES: [u32; 6] = [0xff6b4aa0, 0xff1d7f8c, 0xffa8472f, 0xff3c6e1f, 0xff2b5fb0, 0xff8f3a78];
-                for (id, label) in list.lines().filter_map(|l| l.split_once('\t')) {
+                for l in list.lines() {
+                    let [id, label, net] = l.split('\t').collect::<Vec<_>>()[..] else { continue };
                     let h = id.bytes().fold(7usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
                     self.apps.push(AppInfo {
                         id: id.into(),
@@ -764,6 +827,7 @@ impl Shell {
                         icon: None,
                         hue: HUES[h % HUES.len()],
                         removable: true,
+                        net: net.chars().next().unwrap_or('-'),
                     });
                 }
                 self.send_apps("settings");
@@ -796,7 +860,7 @@ impl Shell {
             .iter()
             .map(|a| {
                 let run = self.task(&a.id).is_some();
-                format!("{}\t{}\t{}\t{}\n", a.id, self.label(a), a.removable as u8, run as u8)
+                format!("{}\t{}\t{}\t{}\t{}\n", a.id, self.label(a), a.removable as u8, run as u8, a.net)
             })
             .collect();
         self.tell(to, ShellMsg::Apps { list });
@@ -884,6 +948,7 @@ impl Shell {
             }
             AppMsg::Uninstall { app } if may(&["settings"]) => self.uninstall(&app),
             AppMsg::Stop { app } if may(&["settings", "monitor"]) => self.stop_app(&app),
+            AppMsg::SetNet { app, on } if may(&["settings"]) => self.to_init(InitMsg::SetNet { app, on }),
             AppMsg::PowerMenu {} if may(&["settings"]) => {
                 self.power_menu = true;
                 self.dirty = true;
@@ -918,6 +983,12 @@ impl Shell {
                 None => {}
             }
         }
+        if let Err(t) = self.net {
+            if t <= now {
+                self.find_net(now);
+            }
+        }
+        self.net.as_ref().err().iter().for_each(|t| at(**t));
         if !self.screen_on {
             return next;
         }
@@ -1070,6 +1141,9 @@ impl Shell {
 
             let mut fds = vec![self.init.0.as_raw_fd(), listen.as_raw_fd()];
             fds.extend(devices.iter().map(|d| d.fd()));
+            let net_at = fds.len();
+            // poll(2) ignores a negative descriptor.
+            fds.push(self.net.as_ref().map_or(-1, |c| c.0.as_raw_fd()));
             let first_app = fds.len();
             let order: Vec<String> = self.tasks.iter().filter(|t| t.conn.is_some()).map(|t| t.app.clone()).collect();
             fds.extend(self.tasks.iter().filter_map(|t| t.conn.as_ref()).map(|c| c.0.as_raw_fd()));
@@ -1098,6 +1172,12 @@ impl Shell {
                             self.strangers.insert(0, (pid, c));
                         }
                     }
+                }
+            }
+            if ready[net_at] {
+                if let Ok(c) = &self.net {
+                    let r = c.recv();
+                    self.on_net(r.map(|m| m.map(|m| m.0)));
                 }
             }
             for (i, d) in devices.iter_mut().enumerate() {

@@ -265,8 +265,13 @@ impl Conn {
 /// Waits for readable descriptors. `timeout` in ms, `None` = forever.
 /// Returns one flag per descriptor.
 pub fn poll(fds: &[RawFd], timeout: Option<u64>) -> Vec<bool> {
-    let mut p: Vec<libc::pollfd> =
-        fds.iter().map(|&fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }).collect();
+    let v: Vec<_> = fds.iter().map(|&fd| (fd, libc::POLLIN)).collect();
+    poll_for(&v, timeout)
+}
+
+/// The same with the events to wait for on each descriptor.
+pub fn poll_for(fds: &[(RawFd, i16)], timeout: Option<u64>) -> Vec<bool> {
+    let mut p: Vec<libc::pollfd> = fds.iter().map(|&(fd, events)| libc::pollfd { fd, events, revents: 0 }).collect();
     let t = timeout.map_or(-1, |t| t.min(i32::MAX as u64) as i32);
     let n = unsafe { libc::poll(p.as_mut_ptr(), p.len() as _, t) };
     p.iter().map(|f| n > 0 && f.revents != 0).collect()

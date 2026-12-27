@@ -8,7 +8,7 @@ use crate::scene::{self, Cmd, Damage};
 use crate::sys::{self, Conn, Shm};
 use crate::theme;
 use crate::ui::{Input, Key, Phase, Ui};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, RawFd};
 
 pub struct Ctx {
     conn: Conn,
@@ -30,6 +30,15 @@ impl Ctx {
     }
 }
 
+/// What an app waits for besides the shell and its own next frame.
+#[derive(Default)]
+pub struct Waits {
+    /// descriptors and poll(2) events
+    pub fds: Vec<(RawFd, i16)>,
+    /// ms since boot
+    pub at: Option<u64>,
+}
+
 pub trait App {
     fn frame(&mut self, ui: &mut Ui, cx: &mut Ctx);
     /// Back gesture; false lets the shell close the window.
@@ -38,6 +47,14 @@ pub trait App {
     }
     /// Messages the event loop does not handle itself.
     fn message(&mut self, _m: &ShellMsg, _cx: &mut Ctx) {}
+    fn waits(&self) -> Waits {
+        Waits::default()
+    }
+    /// Something it waits for has happened. True asks for a new frame. Must
+    /// not take long: the window waits meanwhile.
+    fn woken(&mut self, _cx: &mut Ctx) -> bool {
+        false
+    }
     /// The app left the screen; it will be frozen shortly after.
     fn pause(&mut self) {}
 }
@@ -67,7 +84,11 @@ pub fn run(app: &mut dyn App) -> std::io::Result<()> {
             (true, false, Some(t)) => Some(t.saturating_sub(sys::now_ms())),
             _ => None,
         };
-        if sys::poll(&[fd], timeout)[0] {
+        let mut w = app.waits();
+        w.fds.insert(0, (fd, libc::POLLIN));
+        let own = w.at.map(|t| t.saturating_sub(sys::now_ms()));
+        let happened = sys::poll_for(&w.fds, timeout.into_iter().chain(own).min());
+        if happened[0] {
             let Some((buf, _)) = cx.conn.recv()? else { return Ok(()) };
             let Some(m) = proto::decode::<ShellMsg>(&buf) else { continue };
             let mut event = false;
@@ -134,6 +155,9 @@ pub fn run(app: &mut dyn App) -> std::io::Result<()> {
                 input.settle();
             }
             continue;
+        }
+        if happened[1..].contains(&true) || w.at.is_some_and(|t| t <= sys::now_ms()) {
+            dirty |= app.woken(&mut cx);
         }
         if !ready || (!dirty && wake.is_none_or(|t| t > sys::now_ms())) {
             continue;

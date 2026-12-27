@@ -447,6 +447,25 @@ impl<'a> Ui<'a> {
         self.fill(R::new(0.0, 0.0, self.size.0, self.size.1), with_alpha(0xff000000, k));
     }
 
+    /// Modal question with a line of text. `Some(true)` = done, `Some(false)` = dismissed.
+    pub fn prompt(&mut self, title: &str, hint: &str, yes: &str, t: &mut TextEdit) -> Option<bool> {
+        let en = std::mem::replace(&mut self.enabled, true);
+        t.typing(self.input, false);
+        self.scrim(0.45);
+        let r = R::new(24.0, (self.size.1 - 196.0) / 2.0, self.size.0 - 48.0, 196.0);
+        self.card(r, 24.0, self.th.surface);
+        self.label(R::new(r.x + 24.0, r.y + 18.0, r.w - 48.0, 30.0), 0.0, Font::Bold, 19.0, self.th.ink, title);
+        let f = R::new(r.x + 20.0, r.y + 62.0, r.w - 40.0, 48.0);
+        self.card(f, 14.0, self.th.bg);
+        t.show(self, f.inset(14.0, 11.0), Font::Regular, 17.0, hint);
+        let b = R::new(r.x + 20.0, r.bottom() - 64.0, r.w - 40.0, 44.0);
+        let cancel = self.button(b.cell(2, 1, 0, 0, 10.0), self.t("Отмена", "Cancel"), false);
+        let enter = self.input.key == Some(Key::Enter);
+        let ok = self.button(b.cell(2, 1, 1, 0, 10.0), yes, true) || enter;
+        self.enabled = en;
+        (ok || cancel).then_some(ok)
+    }
+
     /// Modal question. `Some(true)` = confirmed, `Some(false)` = dismissed.
     pub fn confirm(&mut self, title: &str, text: &str, yes: &str, danger: bool) -> Option<bool> {
         let en = std::mem::replace(&mut self.enabled, true);

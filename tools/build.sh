@@ -9,7 +9,7 @@ bin=target/$target/release
 mkdir -p out
 
 items=(init=$bin/opti-init:755)
-for b in opti-shell opti-apps opti-dex; do items+=("system/bin/$b=$bin/$b:755"); done
+for b in opti-net opti-shell opti-apps opti-dex; do items+=("system/bin/$b=$bin/$b:755"); done
 for f in assets/fonts/*.ttf; do items+=("system/fonts/$(basename "$f")=$f"); done
 if [ -f out/framework.dex ]; then items+=(system/framework/core.dex=out/framework.dex); fi
 python3 tools/mkinitramfs.py out/initramfs.cpio "${items[@]}"
@@ -21,4 +21,4 @@ if [ ! -f out/data.img ] || [ "${1:-}" = --wipe ]; then
   rm -f out/data.img
   tools/mkdata.sh out/data.img
 fi
-ls -l out/initramfs.cpio.lz4 $bin/opti-{init,shell,apps,dex}
+ls -l out/initramfs.cpio.lz4 $bin/opti-{init,net,shell,apps,dex}

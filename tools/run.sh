@@ -9,4 +9,4 @@ exec qemu-system-aarch64 \
   -append "console=ttyAMA0 panic=5 ${APPEND:-quiet}" \
   -device virtio-gpu-pci,xres=720,yres=1600 -device virtio-tablet-pci -device virtio-keyboard-pci \
   -drive file=out/data.img,format=raw,if=none,id=data -device virtio-blk-pci,drive=data \
-  -device virtio-rng-pci -rtc base=localtime -nic none "$@"
+  -device virtio-rng-pci -rtc base=localtime -netdev user,id=net -device virtio-net-pci,netdev=net,romfile= "$@"

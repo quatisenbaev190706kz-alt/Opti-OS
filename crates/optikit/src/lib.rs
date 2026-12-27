@@ -8,6 +8,7 @@ pub mod app;
 pub mod font;
 pub mod geom;
 pub mod icons;
+pub mod net;
 pub mod proto;
 pub mod raster;
 pub mod scene;

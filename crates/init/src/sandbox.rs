@@ -7,6 +7,8 @@ use std::io;
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
     Shell,
+    /// opti-net: the real network and the right to configure it.
+    Net,
     App,
 }
 
@@ -72,6 +74,22 @@ pub fn filter() -> Vec<libc::sock_filter> {
     p
 }
 
+const CAP_NET_BIND_SERVICE: u32 = 10;
+const CAP_NET_ADMIN: u32 = 12;
+
+/// Drops every capability except the listed ones, which survive execve.
+fn keep_capabilities(caps: &[u32]) -> io::Result<()> {
+    let mask = caps.iter().fold(0u32, |m, c| m | 1 << c);
+    // capget(2): version 3, this process; effective, permitted, inheritable, twice.
+    let header = [0x2008_0522u32, 0];
+    let data = [mask, mask, mask, 0, 0, 0];
+    cvt(unsafe { libc::syscall(libc::SYS_capset, header.as_ptr(), data.as_ptr()) } as i64)?;
+    for c in caps {
+        cvt(unsafe { libc::prctl(libc::PR_CAP_AMBIENT, libc::PR_CAP_AMBIENT_RAISE, *c as libc::c_ulong, 0, 0) } as i64)?;
+    }
+    Ok(())
+}
+
 impl Spawn {
     pub fn start(&self) -> io::Result<i32> {
         let argv: Vec<CString> = self.argv.iter().map(|a| CString::new(a.as_str())).collect::<Result<_, _>>()?;
@@ -111,30 +129,38 @@ impl Spawn {
             c(libc::dup2(kmsg, 2))?;
             cvt(libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32) as i64)?;
 
-            let adj = if self.kind == Kind::Shell { "-800" } else { "0" };
+            let adj = if self.kind == Kind::App { "0" } else { "-800" };
             std::fs::write("/proc/self/oom_score_adj", adj)?;
             if let Some(g) = &self.cgroup {
                 std::fs::write(format!("{g}/cgroup.freeze"), "0")?;
                 std::fs::write(format!("{g}/cgroup.procs"), "0")?;
             }
             if self.kind == Kind::App {
-                // An empty network namespace: no app can reach the network yet.
+                // An empty network namespace: the only way out is a socket
+                // that opti-net gives to apps with the permission.
                 c(libc::unshare(libc::CLONE_NEWNET | libc::CLONE_NEWIPC | libc::CLONE_NEWUTS))?;
             }
             let core = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
             c(libc::setrlimit(libc::RLIMIT_CORE, &core))?;
-            let files = libc::rlimit { rlim_cur: 256, rlim_max: 256 };
+            let n = if self.kind == Kind::Net { 1024 } else { 256 };
+            let files = libc::rlimit { rlim_cur: n, rlim_max: n };
             c(libc::setrlimit(libc::RLIMIT_NOFILE, &files))?;
 
             c(libc::setgroups(self.groups.len() as _, self.groups.as_ptr()))?;
             c(libc::setresgid(self.uid, self.uid, self.uid))?;
+            if self.kind == Kind::Net {
+                c(libc::prctl(libc::PR_SET_KEEPCAPS, 1, 0, 0, 0))?;
+            }
             c(libc::setresuid(self.uid, self.uid, self.uid))?;
+            if self.kind == Kind::Net {
+                keep_capabilities(&[CAP_NET_BIND_SERVICE, CAP_NET_ADMIN])?;
+            }
             // Files land in shared storage readable and writable by the group.
             libc::umask(0o002);
             let home = CString::new(self.home.as_str())?;
             c(libc::chdir(home.as_ptr()))?;
             c(libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0))?;
-            if self.kind == Kind::App {
+            if self.kind != Kind::Shell {
                 let mut f = filter();
                 let prog = libc::sock_fprog { len: f.len() as u16, filter: f.as_mut_ptr() };
                 c(libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_FILTER, &prog as *const _))?;

@@ -1,11 +1,22 @@
 //! Terminal with a small built-in shell. Commands run as this app's
 //! unprivileged user, so they show the system exactly as an app sees it.
 
-use optikit::app::{App, Ctx};
-use optikit::{font, sys, Font, Key, Scroll, TextEdit, Ui, R};
+use optikit::app::{App, Ctx, Waits};
+use optikit::{font, sys, Font, Icon, Key, Scroll, TextEdit, Ui, R};
 use std::fmt::Write;
 use std::fs;
+use std::io::Read;
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Stdio};
+
+/// A program that runs while the window stays alive.
+struct Job {
+    child: Child,
+    out: std::io::PipeReader,
+    /// Where the output goes instead of the screen.
+    file: Option<fs::File>,
+}
 
 pub struct Term {
     out: String,
@@ -15,6 +26,7 @@ pub struct Term {
     hist_at: usize,
     scroll: Scroll,
     follow: bool,
+    job: Option<Job>,
 }
 
 const LIMIT: usize = 64 * 1024;
@@ -27,6 +39,9 @@ echo text [> file | >> file]
 mkdir, rm [-r], cp a b, mv a b, touch
 grep text file
 ps  free  df  uptime  uname  id  date
+ip                 network state
+ping host  dns host
+get url [> file]   download
 clear
 /path/to/program [args]
 ";
@@ -76,7 +91,73 @@ impl Term {
             hist_at: 0,
             scroll: Scroll::default(),
             follow: true,
+            job: None,
         }
+    }
+
+    fn start(&mut self, program: &str, args: &[String]) -> Result<(), String> {
+        let err = |e: std::io::Error| format!("{program}: {e}");
+        let (out, w) = std::io::pipe().map_err(err)?;
+        let child = std::process::Command::new(program)
+            .args(args)
+            .current_dir(&self.cwd)
+            .stdin(Stdio::null())
+            .stdout(w.try_clone().map_err(err)?)
+            .stderr(w)
+            .spawn()
+            .map_err(err)?;
+        self.job = Some(Job { child, out, file: None });
+        Ok(())
+    }
+
+    /// Takes what the running program has written.
+    fn output(&mut self) {
+        let Some(j) = &mut self.job else { return };
+        let mut b = [0; 16384];
+        let n = j.out.read(&mut b).unwrap_or(0);
+        if n > 0 {
+            match &mut j.file {
+                Some(f) => {
+                    use std::io::Write;
+                    if let Err(e) = f.write_all(&b[..n]) {
+                        self.out += &format!("{e}\n");
+                        self.stop();
+                    }
+                }
+                None => self.print(&String::from_utf8_lossy(&b[..n])),
+            }
+            return;
+        }
+        let r = j.child.wait();
+        self.job = None;
+        if !self.out.ends_with('\n') {
+            self.out.push('\n');
+        }
+        if let Ok(s) = r {
+            if !s.success() {
+                self.print(&format!("[{s}]\n"));
+            }
+        }
+    }
+
+    fn stop(&mut self) {
+        if let Some(mut j) = self.job.take() {
+            let _ = j.child.kill();
+            let _ = j.child.wait();
+            self.print("[stopped]\n");
+        }
+    }
+
+    fn print(&mut self, s: &str) {
+        self.out += s;
+        if self.out.len() > LIMIT {
+            let mut cut = self.out.len() - LIMIT;
+            while !self.out.is_char_boundary(cut) {
+                cut += 1;
+            }
+            self.out.drain(..cut);
+        }
+        self.follow = true;
     }
 
     fn run(&mut self, line: &str) -> Result<String, String> {
@@ -94,7 +175,16 @@ impl Term {
         let mut o = fs::OpenOptions::new();
         o.create(true).write(true).append(append).truncate(!append);
         use std::io::Write;
-        let r = o.open(&path).and_then(|mut f| f.write_all(out.as_bytes()));
+        let r = o.open(&path).and_then(|mut f| {
+            f.write_all(out.as_bytes())?;
+            if let Some(j) = &mut self.job {
+                j.file = Some(f);
+            }
+            Ok(())
+        });
+        if r.is_err() {
+            self.stop();
+        }
         r.map(|_| String::new()).map_err(|e| format!("{}: {e}", path.display()))
     }
 
@@ -181,13 +271,12 @@ impl Term {
                     writeln!(o, "{n:>6}  {c}").unwrap();
                 }
             }
+            "ip" => self.start("/system/bin/opti-net", &["status".into()])?,
+            "ping" | "dns" => self.start("/system/bin/opti-net", w)?,
+            "get" => self.start("/system/bin/opti-dex", w)?,
             p if p.contains('/') => {
-                let r = std::process::Command::new(self.cwd.join(p)).args(args).current_dir(&self.cwd).output();
-                let r = r.map_err(|e| format!("{p}: {e}"))?;
-                o = String::from_utf8_lossy(&r.stdout).into_owned() + &String::from_utf8_lossy(&r.stderr);
-                if !r.status.success() {
-                    writeln!(o, "[{}]", r.status).unwrap();
-                }
+                let p = self.cwd.join(p).display().to_string();
+                self.start(&p, args)?
             }
             c => return Err(format!("{c}: no such command, try help")),
         }
@@ -206,19 +295,11 @@ impl Term {
             self.history.push(l.clone());
         }
         self.hist_at = self.history.len();
-        let r = self.run(&l).unwrap_or_else(|e| e);
-        self.out += &r;
+        let mut r = self.run(&l).unwrap_or_else(|e| e);
         if !r.is_empty() && !r.ends_with('\n') {
-            self.out.push('\n');
+            r.push('\n');
         }
-        if self.out.len() > LIMIT {
-            let mut cut = self.out.len() - LIMIT;
-            while !self.out.is_char_boundary(cut) {
-                cut += 1;
-            }
-            self.out.drain(..cut);
-        }
-        self.follow = true;
+        self.print(&r);
     }
 
     fn recall(&mut self, step: isize) {
@@ -229,6 +310,15 @@ impl Term {
 }
 
 impl App for Term {
+    fn waits(&self) -> Waits {
+        Waits { fds: self.job.iter().map(|j| (j.out.as_raw_fd(), libc::POLLIN)).collect(), at: None }
+    }
+
+    fn woken(&mut self, _cx: &mut Ctx) -> bool {
+        self.output();
+        true
+    }
+
     fn frame(&mut self, ui: &mut Ui, _cx: &mut Ctx) {
         const SZ: f32 = 13.0;
         const LH: f32 = SZ * 1.42;
@@ -237,6 +327,9 @@ impl App for Term {
         ui.th = optikit::theme::DARK;
         ui.fill(R::new(0.0, 0.0, w, h), 0xff0a1214);
         match ui.input.key {
+            Some(Key::Esc) if self.job.is_some() => self.stop(),
+            // What is typed while a program runs waits for its end.
+            Some(Key::Enter) if self.job.is_some() => {}
             Some(Key::Enter) => self.enter(),
             Some(Key::Up) => self.recall(-1),
             Some(Key::Down) => self.recall(1),
@@ -247,7 +340,7 @@ impl App for Term {
             }
         }
         let px = (SZ * ui.dens).round() as u16;
-        let pr = self.prompt();
+        let pr = if self.job.is_some() { String::new() } else { self.prompt() };
         let all = format!("{}{pr}{}", self.out, self.line.s);
         let lines = font::wrap(Font::Mono, px, &all, (w - 24.0) * ui.dens);
         let area = R::new(0.0, 0.0, w, h);
@@ -265,6 +358,13 @@ impl App for Term {
             if caret >= a && (caret < b || (caret == b && lines.get(i + 1).is_none_or(|n| n.0 != b))) {
                 let x = 12.0 + ui.width(Font::Mono, SZ, &all[a..caret]);
                 ui.fill(R::new(x, y, 7.0, LH), optikit::raster::with_alpha(ui.th.mark, 0.8));
+            }
+        }
+        if self.job.is_some() {
+            let b = R::new(w - 60.0, h - 60.0, 48.0, 48.0);
+            ui.card(b, 24.0, ui.th.surface);
+            if ui.icon_button(b, Icon::Close, ui.th.danger) {
+                self.stop();
             }
         }
         ui.wants_keyboard = true;
@@ -297,6 +397,21 @@ mod tests {
         assert!(t.run("cat a").is_err());
         assert!(t.run("nope").unwrap_err().contains("no such command"));
         t.run("rm -r x").unwrap();
+        // Programs run beside the window.
+        t.run("/bin/echo one two > e").unwrap();
+        while t.job.is_some() {
+            t.output();
+        }
+        assert_eq!(t.run("cat e").unwrap(), "one two\n");
+        t.run("/bin/ls nothing-here").unwrap();
+        while t.job.is_some() {
+            t.output();
+        }
+        assert!(t.out.contains("nothing-here") && t.out.contains("exit status: 2"), "{}", t.out);
+        t.run("/bin/sleep 60").unwrap();
+        t.stop();
+        assert!(t.job.is_none());
+        t.run("rm e").unwrap();
         fs::remove_dir(&d).unwrap();
     }
 }

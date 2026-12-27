@@ -215,6 +215,7 @@ impl Shell {
         if !self.notices.is_empty() {
             ui.icon(Icon::Bell, x + 7.0, SB / 2.0, 15.0, if over_wallpaper { WHITE } else { ui.th.mark });
         }
+        let mut right = w - 20.0;
         if let Some((pct, charging)) = self.battery {
             let s = format!("{pct}%");
             let r = R::new(w - 44.0, SB / 2.0 - 5.5, 24.0, 11.0);
@@ -224,6 +225,10 @@ impl Shell {
             ui.card(fill, 3.0, if low { ui.th.danger } else { c });
             let tw = ui.width(Font::Bold, 13.0, &s);
             ui.text(r.x - 6.0 - tw, 20.0, Font::Bold, 13.0, c, &s);
+            right = r.x - 16.0 - tw;
+        }
+        if self.net_state == 3 {
+            ui.icon(Icon::Net, right - 7.0, SB / 2.0, 15.0, c);
         }
     }
 
@@ -334,16 +339,23 @@ impl Shell {
         ui.text(20.0, y0 + 70.0, Font::Light, 48.0, th.ink, &format!("{}:{:02}", d.hour, d.min));
         ui.text(22.0, y0 + 96.0, Font::Regular, 14.0, th.dim, &self.date_line());
 
-        let grid = R::new(14.0, y0 + 116.0, w - 28.0, 128.0);
+        let grid = R::new(14.0, y0 + 116.0, w - 28.0, 196.0);
         let (dark, ru) = (self.cfg.dark, self.cfg.ru);
+        let net = match self.net_state {
+            2 => ui.t("Подключение…", "Connecting…"),
+            1 => ui.t("Нет сети", "No network"),
+            _ => ui.t("Интернет", "Internet"),
+        };
         let tiles = [
+            (Icon::Net, net, self.cfg.net),
             (if dark { Icon::Moon } else { Icon::Sun }, ui.t("Тёмная тема", "Dark theme"), dark),
             (Icon::Globe, if ru { "Русский" } else { "English" }, false),
+            (Icon::Settings, ui.t("Настройки", "Settings"), false),
             (Icon::Lock, ui.t("Блокировка", "Lock"), false),
             (Icon::Power, ui.t("Питание", "Power"), false),
         ];
         for (i, (icon, name, on)) in tiles.into_iter().enumerate() {
-            let r = grid.cell(2, 2, i % 2, i / 2, 8.0);
+            let r = grid.cell(2, 3, i % 2, i / 2, 8.0);
             let (mut bg, fg) = if on { (th.accent, th.on_accent) } else { (th.surface, th.ink) };
             if ui.pressed(r) {
                 bg = mix(bg, fg, 0.15);
@@ -353,15 +365,20 @@ impl Shell {
             ui.label(R::new(r.x + 50.0, r.y, r.w - 60.0, r.h), 0.0, Font::Bold, 14.0, fg, name);
             if ui.tapped(r) {
                 match i {
-                    0 => self.set("dark", if dark { "0" } else { "1" }),
-                    1 => self.set("ru", if ru { "0" } else { "1" }),
-                    2 => self.lock(),
+                    0 => self.set("net", if self.cfg.net { "0" } else { "1" }),
+                    1 => self.set("dark", if dark { "0" } else { "1" }),
+                    2 => self.set("ru", if ru { "0" } else { "1" }),
+                    3 => {
+                        self.shade.to = 0.0;
+                        self.open_app("settings");
+                    }
+                    4 => self.lock(),
                     _ => self.power_menu = true,
                 }
             }
         }
 
-        let ly = y0 + 262.0;
+        let ly = y0 + 330.0;
         let head = R::new(20.0, ly, w - 40.0, 32.0);
         if self.notices.is_empty() {
             ui.label(head, 0.0, Font::Regular, 14.0, th.dim, ui.t("Уведомлений нет", "No notifications"));

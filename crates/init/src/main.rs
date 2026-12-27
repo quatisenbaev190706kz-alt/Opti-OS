@@ -18,8 +18,13 @@ pub const SYSTEM: u32 = 1000;
 pub const GRAPHICS: u32 = 1003;
 pub const INPUT: u32 = 1004;
 pub const MEDIA: u32 = 1015;
+/// opti-net
+pub const NET: u32 = 1073;
 /// Members may see other users' processes in /proc.
 pub const READPROC: u32 = 3009;
+
+/// Users of the built-in apps start here.
+const FIRST_APP: u32 = 10001;
 
 const CG: &str = "/sys/fs/cgroup/apps";
 
@@ -97,6 +102,9 @@ fn mounts() {
     dir("/data/system", SYSTEM, SYSTEM, 0o700);
     dir("/data/app", 0, 0, 0o755);
     dir("/data/data", 0, 0, 0o711);
+    // Extra certificate authorities, as PEM files; see README.md.
+    dir("/data/misc", 0, 0, 0o755);
+    dir("/data/misc/cacerts", 0, 0, 0o755);
     dir("/data/media", 0, MEDIA, 0o2775);
     adopt_media("/data/media");
 }
@@ -131,6 +139,8 @@ struct Init {
     shell: i32,
     shell_started: u64,
     crashes: u32,
+    /// opti-net, and when it started
+    net: (i32, u64),
     conn: Option<Conn>,
     apps: HashMap<i32, String>,
     pkgs: packages::Packages,
@@ -162,6 +172,24 @@ impl Init {
         }
     }
 
+    fn start_net(&mut self) {
+        // The built-in apps that may use the network.
+        let users = proto::BUILTIN.iter().enumerate().filter(|b| *b.1 == "term").map(|b| (FIRST_APP + b.0 as u32).to_string());
+        let s = Spawn {
+            kind: Kind::Net,
+            argv: ["/system/bin/opti-net".to_string(), "serve".into()].into_iter().chain(users).collect(),
+            uid: NET,
+            groups: vec![SYSTEM], // for its socket in /dev/socket
+            home: "/".into(),
+            cgroup: None,
+            stdio: None,
+        };
+        match s.start() {
+            Ok(pid) => self.net = (pid, sys::now_ms()),
+            Err(e) => log(&format!("opti-net: {e}")),
+        }
+    }
+
     fn launch(&mut self, app: &str) -> std::io::Result<i32> {
         let home = format!("/data/data/{app}");
         let (uid, argv, groups) = if let Some(i) = proto::BUILTIN.iter().position(|b| *b == app) {
@@ -170,7 +198,7 @@ impl Init {
                 "monitor" => vec![READPROC],
                 _ => vec![],
             };
-            (10001 + i as u32, vec!["/system/bin/opti-apps".to_string(), app.into()], groups)
+            (FIRST_APP + i as u32, vec!["/system/bin/opti-apps".to_string(), app.into()], groups)
         } else if let Some(p) = self.pkgs.get(app) {
             (p.uid, vec!["/system/bin/opti-dex".into(), "run".into(), p.apk(), p.activity.clone()], vec![])
         } else {
@@ -229,6 +257,14 @@ impl Init {
                 self.pkgs.uninstall(&app);
                 self.emit(InitEvt::Packages { list: self.pkgs.listing() });
             }
+            InitMsg::SetNet { app, on } => {
+                self.pkgs.set_net(&app, on);
+                // Connections it already has must not outlive the permission.
+                if let Some((&pid, _)) = self.apps.iter().find(|(_, a)| !on && **a == app) {
+                    self.kill_app(pid);
+                }
+                self.emit(InitEvt::Packages { list: self.pkgs.listing() });
+            }
             InitMsg::PowerOff {} => self.halt(libc::RB_POWER_OFF),
             InitMsg::Reboot {} => self.halt(libc::RB_AUTOBOOT),
         }
@@ -261,6 +297,12 @@ impl Init {
                 let _ = fs::remove_dir(format!("{CG}/{app}"));
                 log(&format!("{app} (pid {pid}) exited, status {st:#x}"));
                 self.emit(InitEvt::Exited { pid, status: st });
+            } else if pid == self.net.0 {
+                log(&format!("opti-net exited, status {st:#x}; restarting"));
+                if sys::now_ms() - self.net.1 < 5000 {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+                self.start_net();
             } else if pid == self.shell {
                 log(&format!("shell exited, status {st:#x}; restarting"));
                 self.conn = None;
@@ -303,10 +345,14 @@ fn main() {
         shell: 0,
         shell_started: 0,
         crashes: 0,
+        net: (0, 0),
         conn: None,
         apps: HashMap::new(),
         pkgs: packages::Packages::load(),
     };
+    // Only opti-net may send pings; it hands out ready sockets.
+    write("/proc/sys/net/ipv4/ping_group_range", &format!("{NET} {NET}"));
+    init.start_net();
     init.start_shell();
 
     loop {

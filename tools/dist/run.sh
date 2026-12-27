@@ -15,5 +15,5 @@ exec qemu-system-aarch64 \
   -kernel Image -initrd initramfs.cpio.lz4 -append "console=ttyAMA0 panic=5 loglevel=7" \
   -device virtio-gpu-pci,xres=720,yres=1600 -device virtio-tablet-pci -device virtio-keyboard-pci \
   -drive file=data.qcow2,format=qcow2,if=none,id=data -device virtio-blk-pci,drive=data \
-  -device virtio-rng-pci -rtc base=localtime -nic none \
+  -device virtio-rng-pci -rtc base=localtime -netdev user,id=net -device virtio-net-pci,netdev=net,romfile= \
   -display "$view" -serial file:log.txt -monitor none "$@"

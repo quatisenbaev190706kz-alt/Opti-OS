@@ -49,6 +49,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "opti-net"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "optikit",
+]
+
+[[package]]
 name = "opti-shell"
 version = "0.1.0"
 dependencies = [

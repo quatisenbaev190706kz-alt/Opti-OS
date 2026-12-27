@@ -6,6 +6,7 @@ use std::os::fd::RawFd;
 
 pub const SHELL_SOCK: &str = "/dev/socket/shell";
 pub const INIT_SOCK: &str = "/dev/socket/init";
+pub const NET_SOCK: &str = "/dev/socket/net";
 
 /// Apps that ship with the system. The index fixes each app's user id, so only
 /// ever append to this list.
@@ -92,6 +93,7 @@ messages! {
         Install { path: String },
         Uninstall { app: String },
         Stop { app: String },
+        SetNet { app: String, on: bool },
         PowerMenu {},
         ListApps {},
     }
@@ -110,7 +112,8 @@ messages! {
         Visible { on: bool },
         /// Height of the keyboard covering the window, pixels.
         Inset { bottom: i32 },
-        /// One line per app: id, label, 1 if it can be removed, 1 if running.
+        /// One line per app: id, label, 1 if it can be removed, 1 if running,
+        /// network as in `InitEvt::Packages`.
         Apps { list: String },
         Installed { ok: bool, text: String },
     }
@@ -124,6 +127,8 @@ messages! {
         Freeze { pid: i32, on: bool },
         Install { path: String },
         Uninstall { app: String },
+        /// Lets an APK use the network, or stops that.
+        SetNet { app: String, on: bool },
         PowerOff {},
         Reboot {},
     }
@@ -134,11 +139,55 @@ messages! {
     InitEvt {
         Launched { app: String, pid: i32 },
         Exited { pid: i32, status: i32 },
-        /// Lines of `package<TAB>label` for every installed APK.
+        /// For every installed APK a line: package, label, network (`-` not
+        /// asked for, 0 switched off, 1 allowed).
         Packages { list: String },
         Installed { ok: bool, app: String, text: String },
     }
 }
+
+messages! {
+    /// To opti-net. Anyone may connect; what a caller gets depends on its
+    /// user id, which the kernel vouches for.
+    NetMsg {
+        /// Answered with `Addresses`.
+        Resolve { host: String },
+        /// TCP. Answered with `Connected` carrying the socket. ms, 0 = default.
+        Connect { host: String, port: u16, timeout: u32 },
+        /// A datagram socket that talks to one peer.
+        Udp { host: String, port: u16 },
+        /// A socket for ICMP echo requests to one host.
+        Ping { host: String },
+        /// `Status` now and after every change.
+        Watch {},
+        /// Only from the shell. `proxy` is host:port of an HTTP proxy, `dns`
+        /// a list of servers to use instead of those the network offers.
+        Config { on: bool, proxy: String, dns: String },
+    }
+}
+
+messages! {
+    /// From opti-net.
+    NetEvt {
+        Connected { addr: String },
+        /// Separated by spaces.
+        Addresses { list: String },
+        /// kind: one of the `NET_*` constants.
+        Failed { kind: u8, text: String },
+        /// state: 0 off, 1 no network, 2 connecting, 3 connected.
+        /// `allowed`: whether the asking app may use the network.
+        Status { state: u8, allowed: bool, iface: String, mac: String, addr: String, gateway: String, dns: String, proxy: String },
+    }
+}
+
+/// The app's manifest does not ask for the network.
+pub const NET_DENIED: u8 = 0;
+/// No network, or the user switched it off for this app.
+pub const NET_OFFLINE: u8 = 1;
+pub const NET_UNKNOWN_HOST: u8 = 2;
+pub const NET_REFUSED: u8 = 3;
+pub const NET_TIMEOUT: u8 = 4;
+pub const NET_OTHER: u8 = 5;
 
 pub fn send<T: Wire>(c: &Conn, m: &T, fd: Option<RawFd>) -> std::io::Result<()> {
     let mut b = Vec::with_capacity(64);

@@ -156,23 +156,12 @@ impl Files {
                 }
             }
             Dialog::Name(old, t) => {
-                t.typing(ui.input, false);
-                ui.scrim(0.45);
-                let r = R::new(24.0, (h - 196.0) / 2.0, w - 48.0, 196.0);
-                ui.card(r, 24.0, ui.th.surface);
                 let (title, yes) = match old {
                     Some(_) => (ui.t("Переименовать", "Rename"), ui.t("Готово", "Done")),
                     None => (ui.t("Новая папка", "New folder"), ui.t("Создать", "Create")),
                 };
-                ui.label(R::new(r.x + 24.0, r.y + 18.0, r.w - 48.0, 30.0), 0.0, Font::Bold, 19.0, ui.th.ink, title);
-                let f = R::new(r.x + 20.0, r.y + 62.0, r.w - 40.0, 48.0);
-                ui.card(f, 14.0, ui.th.bg);
-                t.show(ui, f.inset(14.0, 11.0), Font::Regular, 17.0, ui.t("Название", "Name"));
-                let b = R::new(r.x + 20.0, r.bottom() - 64.0, r.w - 40.0, 44.0);
-                let cancel = ui.button(b.cell(2, 1, 0, 0, 10.0), ui.t("Отмена", "Cancel"), false);
-                let enter = ui.input.key == Some(optikit::Key::Enter);
-                let ok = ui.button(b.cell(2, 1, 1, 0, 10.0), yes, true) || enter;
-                if ok && !t.s.trim().is_empty() {
+                let done = ui.prompt(title, ui.t("Название", "Name"), yes, t);
+                if done == Some(true) && !t.s.trim().is_empty() {
                     let name = t.s.trim().replace('/', "_");
                     let to = self.path.join(&name);
                     let r = match old {
@@ -191,7 +180,7 @@ impl Files {
                     }
                     self.dialog = Dialog::None;
                     self.reload();
-                } else if cancel {
+                } else if done == Some(false) {
                     self.dialog = Dialog::None;
                 }
             }

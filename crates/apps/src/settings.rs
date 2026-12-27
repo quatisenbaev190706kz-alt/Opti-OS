@@ -1,14 +1,17 @@
 //! System settings.
 
 use crate::size;
-use optikit::app::{App, Ctx};
-use optikit::proto::{AppMsg, ShellMsg};
-use optikit::{sys, Font, Icon, Scroll, Ui, R};
+use optikit::app::{App, Ctx, Waits};
+use optikit::proto::{AppMsg, NetEvt, NetMsg, ShellMsg};
+use optikit::sys::Conn;
+use optikit::{net, sys, Font, Icon, Scroll, TextEdit, Ui, R};
+use std::os::fd::AsRawFd;
 
 #[derive(Clone, Copy, PartialEq, Default)]
 enum Page {
     #[default]
     Main,
+    Net,
     Screen,
     Time,
     Apps,
@@ -21,6 +24,20 @@ struct AppRow {
     name: String,
     removable: bool,
     running: bool,
+    /// `-` does not ask for the network, 0 switched off, 1 allowed
+    net: char,
+}
+
+/// What opti-net says about the connection.
+#[derive(Default)]
+struct Net {
+    state: u8,
+    iface: String,
+    mac: String,
+    addr: String,
+    gateway: String,
+    dns: String,
+    proxy: String,
 }
 
 #[derive(Default)]
@@ -29,6 +46,10 @@ pub struct Settings {
     scroll: Scroll,
     apps: Vec<AppRow>,
     remove: Option<usize>,
+    watch: Option<Conn>,
+    net: Net,
+    /// The setting being typed: its key and the text.
+    edit: Option<(&'static str, TextEdit)>,
 }
 
 impl Settings {
@@ -42,6 +63,7 @@ impl Settings {
         let mem = sys::meminfo("MemTotal");
         let (total, free) = sys::disk("/data");
         let rows = [
+            (Page::Net, Icon::Net, ui.t("Сеть", "Network"), self.net_state(ui).to_string()),
             (Page::Screen, Icon::Screen, ui.t("Экран и язык", "Display and language"), {
                 let t = if ui.th.dark { ui.t("тёмная тема", "dark theme") } else { ui.t("светлая тема", "light theme") };
                 format!("{}, {t}", if ui.ru { "Русский" } else { "English" })
@@ -65,6 +87,99 @@ impl Settings {
         let y = 64.0 + rows.len() as f32 * 68.0;
         if ui.row(R::new(0.0, y, w, 68.0), Some(Icon::Power), ui.t("Выключение", "Power"), "") {
             cx.send(AppMsg::PowerMenu {});
+        }
+    }
+
+    fn watch(&mut self) {
+        if self.watch.is_none() {
+            self.watch = net::start(&NetMsg::Watch {}).ok();
+            // The first answer comes at once; wait for it, so the page does
+            // not open with a wrong state.
+            if self.watch.as_ref().is_some_and(|c| sys::poll(&[c.0.as_raw_fd()], Some(100))[0]) {
+                self.news();
+            }
+        }
+    }
+
+    fn news(&mut self) {
+        match self.watch.as_ref().map(net::finish) {
+            Some(Ok((NetEvt::Status { state, iface, mac, addr, gateway, dns, proxy, .. }, _))) => {
+                self.net = Net { state, iface, mac, addr, gateway, dns, proxy };
+            }
+            Some(Ok(_)) | None => {}
+            Some(Err(_)) => self.watch = None,
+        }
+    }
+
+    fn net_state(&self, ui: &Ui) -> &'static str {
+        let names = match self.net.state {
+            0 => ["Выключена", "Off"],
+            1 => ["Нет сети", "No network"],
+            2 => ["Подключение…", "Connecting…"],
+            _ => ["Подключено", "Connected"],
+        };
+        names[!ui.ru as usize]
+    }
+
+    fn network(&mut self, ui: &mut Ui, cx: &Ctx) {
+        let w = ui.size.0;
+        ui.enabled = self.edit.is_none();
+        let on = self.net.state != 0;
+        if ui.switch(R::new(0.0, 64.0, w, 64.0), ui.t("Интернет", "Internet"), Icon::Net, on) {
+            self.set(cx, "net", (!on as u8).to_string());
+        }
+        let count = |f: &str| read(&format!("/sys/class/net/{}/statistics/{f}", self.net.iface)).parse().unwrap_or(0);
+        let traffic = format!("↓ {}   ↑ {}", size(count("rx_bytes"), ui.ru), size(count("tx_bytes"), ui.ru));
+        let n = &self.net;
+        let state = if n.iface.is_empty() { self.net_state(ui).into() } else { format!("{} ({})", self.net_state(ui), n.iface) };
+        let rows = [
+            (ui.t("Состояние", "State"), state),
+            (ui.t("Адрес телефона", "Phone address"), n.addr.clone()),
+            (ui.t("Шлюз", "Gateway"), n.gateway.clone()),
+            (ui.t("Аппаратный адрес", "Hardware address"), n.mac.clone()),
+            (ui.t("Передано с включения", "Traffic since start"), traffic),
+        ];
+        let mut y = 136.0;
+        for (k, v) in rows.iter().filter(|r| !r.1.is_empty()) {
+            ui.label(R::new(20.0, y + 6.0, w - 40.0, 20.0), 0.0, Font::Regular, 13.0, ui.th.dim, k);
+            ui.label(R::new(20.0, y + 26.0, w - 40.0, 24.0), 0.0, Font::Regular, 16.0, ui.th.ink, v);
+            y += 58.0;
+        }
+        y += 8.0;
+        let dns = if n.dns.is_empty() { ui.t("нет", "none").to_string() } else { n.dns.replace(' ', ", ") };
+        let proxy = if n.proxy.is_empty() { ui.t("не используется", "not used").to_string() } else { n.proxy.clone() };
+        for (key, icon, title, v) in [
+            ("dns", Icon::Globe, ui.t("Серверы имён (DNS)", "Name servers (DNS)"), &dns),
+            ("proxy", Icon::Next, ui.t("Прокси-сервер", "Proxy server"), &proxy),
+        ] {
+            if ui.row(R::new(0.0, y, w, 68.0), Some(icon), title, v) {
+                let old = if key == "dns" { &self.net.dns } else { &self.net.proxy };
+                self.edit = Some((key, TextEdit::new(old)));
+            }
+            y += 68.0;
+        }
+        ui.animate(2000); // traffic
+        let Some((key, t)) = &mut self.edit else { return };
+        let (title, hint) = match *key {
+            "dns" => (ui.t("Серверы имён", "Name servers"), ui.t("Пусто — как в сети", "Empty: from the network")),
+            _ => (ui.t("Прокси-сервер", "Proxy server"), "host:port"),
+        };
+        match ui.prompt(title, hint, ui.t("Готово", "Done"), t) {
+            Some(true) => {
+                let v = t.s.trim();
+                let good = match *key {
+                    "dns" => v.split([' ', ',']).filter(|s| !s.is_empty()).all(|s| s.parse::<std::net::Ipv4Addr>().is_ok()),
+                    _ => v.is_empty() || v.rsplit_once(':').is_some_and(|(h, p)| !h.is_empty() && !h.contains([' ', '/']) && p.parse::<u16>().is_ok_and(|p| p > 0)),
+                };
+                if !good {
+                    let s = if *key == "dns" { ui.t("Нужны IP-адреса через пробел", "IP addresses separated by spaces") } else { ui.t("Нужно имя:порт", "Expected name:port") };
+                    return cx.toast(s);
+                }
+                cx.send(AppMsg::Set { key: key.to_string(), value: v.into() });
+                self.edit = None;
+            }
+            Some(false) => self.edit = None,
+            None => {}
         }
     }
 
@@ -126,7 +241,20 @@ impl Settings {
                 let r = R::new(0.0, area.y + i as f32 * 64.0 - off, w, 64.0);
                 let kind = if a.removable { "APK" } else { ui.t("встроенное", "built in") };
                 let run = if a.running { ui.t(" · запущено", " · running") } else { "" };
-                ui.row(R::new(0.0, r.y, w - 100.0, 64.0), Some(Icon::Package), &a.name, &format!("{kind}{run}"));
+                let web = match a.net {
+                    '1' => ui.t(" · интернет", " · internet"),
+                    '0' => ui.t(" · без интернета", " · no internet"),
+                    _ => "",
+                };
+                ui.row(R::new(0.0, r.y, w - 100.0, 64.0), Some(Icon::Package), &a.name, &format!("{kind}{web}{run}"));
+                if a.net != '-' {
+                    let c = if a.net == '1' { ui.th.accent } else { ui.th.dim };
+                    if ui.icon_button(R::new(w - 152.0, r.y + 8.0, 48.0, 48.0), Icon::Net, c) {
+                        let on = a.net == '0';
+                        cx.send(AppMsg::SetNet { app: a.id.clone(), on });
+                        cx.toast(if on { ui.t("Интернет разрешён", "Internet allowed") } else { ui.t("Интернет запрещён", "Internet blocked") });
+                    }
+                }
                 if a.running && a.id != "settings" {
                     let b = R::new(w - 104.0, r.y + 8.0, 48.0, 48.0);
                     if ui.icon_button(b, Icon::Close, ui.th.dim) {
@@ -184,23 +312,26 @@ fn read(p: &str) -> String {
 
 impl App for Settings {
     fn frame(&mut self, ui: &mut Ui, cx: &mut Ctx) {
+        self.watch();
         ui.fill(R::new(0.0, 0.0, ui.size.0, ui.size.1), ui.th.bg);
         if self.page == Page::Main {
             return self.main(ui, cx);
         }
         let title = match self.page {
+            Page::Net => ui.t("Сеть", "Network"),
             Page::Screen => ui.t("Экран и язык", "Display and language"),
             Page::Time => ui.t("Время", "Time"),
             Page::Apps => ui.t("Приложения", "Apps"),
             Page::Storage => ui.t("Память", "Storage"),
             _ => ui.t("О телефоне", "About phone"),
         };
-        ui.enabled = self.remove.is_none();
+        ui.enabled = self.remove.is_none() && self.edit.is_none();
         if ui.header(title, true) {
             self.page = Page::Main;
             return;
         }
         match self.page {
+            Page::Net => self.network(ui, cx),
             Page::Screen => self.screen(ui, cx),
             Page::Time => self.time(ui, cx),
             Page::Apps => self.app_list(ui, cx),
@@ -238,8 +369,17 @@ impl App for Settings {
         }
     }
 
+    fn waits(&self) -> Waits {
+        Waits { fds: self.watch.iter().map(|c| (c.0.as_raw_fd(), libc::POLLIN)).collect(), at: None }
+    }
+
+    fn woken(&mut self, _cx: &mut Ctx) -> bool {
+        self.news();
+        true
+    }
+
     fn back(&mut self, _cx: &mut Ctx) -> bool {
-        if self.remove.take().is_some() {
+        if self.remove.take().is_some() || self.edit.take().is_some() {
             return true;
         }
         let was = self.page != Page::Main;
@@ -254,8 +394,9 @@ impl App for Settings {
                     .lines()
                     .filter_map(|l| {
                         let f: Vec<&str> = l.split('\t').collect();
-                        let [id, name, rem, run] = f[..] else { return None };
-                        Some(AppRow { id: id.into(), name: name.into(), removable: rem == "1", running: run == "1" })
+                        let [id, name, rem, run, net] = f[..] else { return None };
+                        let net = net.chars().next().unwrap_or('-');
+                        Some(AppRow { id: id.into(), name: name.into(), removable: rem == "1", running: run == "1", net })
                     })
                     .collect();
             }

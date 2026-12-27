@@ -1,5 +1,5 @@
 //! Installed APKs. The untrusted file is parsed by `opti-dex inspect` running
-//! as a throwaway user; init only sees three validated lines of its output.
+//! as a throwaway user; init only sees four validated lines of its output.
 
 use crate::sandbox::{Kind, Spawn};
 use crate::{log, MEDIA};
@@ -18,6 +18,8 @@ pub struct Package {
     pub uid: u32,
     pub label: String,
     pub activity: String,
+    /// `-` does not ask for the network, `0` the user said no, `1` allowed.
+    pub net: char,
 }
 
 impl Package {
@@ -51,6 +53,7 @@ fn parse(text: &str) -> Vec<Package> {
                 uid: f.next()?.parse().ok()?,
                 label: f.next()?.into(),
                 activity: f.next()?.into(),
+                net: f.next().and_then(|n| n.chars().next()).filter(|c| "01".contains(*c)).unwrap_or('-'),
             };
             (valid_id(&p.id) && p.uid >= FIRST_UID && valid_class(&p.activity)).then_some(p)
         })
@@ -66,14 +69,22 @@ impl Packages {
         self.0.iter().find(|p| p.id == id)
     }
 
-    /// `package<TAB>label` lines for the shell.
+    /// Package, label and network permission for the shell.
     pub fn listing(&self) -> String {
-        self.0.iter().map(|p| format!("{}\t{}\n", p.id, p.label)).collect()
+        self.0.iter().map(|p| format!("{}\t{}\t{}\n", p.id, p.label, p.net)).collect()
+    }
+
+    pub fn set_net(&mut self, id: &str, on: bool) {
+        let Some(p) = self.0.iter_mut().find(|p| p.id == id && p.net != '-') else { return };
+        p.net = if on { '1' } else { '0' };
+        if let Err(e) = self.save() {
+            log(&format!("package list: {e}"));
+        }
     }
 
     fn save(&self) -> std::io::Result<()> {
-        let s: String =
-            self.0.iter().map(|p| format!("{}\t{}\t{}\t{}\n", p.id, p.uid, p.label, p.activity)).collect();
+        let row = |p: &Package| format!("{}\t{}\t{}\t{}\t{}\n", p.id, p.uid, p.label, p.activity, p.net);
+        let s: String = self.0.iter().map(row).collect();
         let tmp = format!("{LIST}.tmp");
         fs::write(&tmp, s)?;
         fs::File::open(&tmp)?.sync_all()?;
@@ -105,7 +116,13 @@ impl Packages {
             Some(p) => p.uid,
             None => self.0.iter().map(|p| p.uid + 1).max().unwrap_or(FIRST_UID),
         };
-        let p = Package { id: id.into(), uid, label, activity: activity.into() };
+        // An update does not undo what the user decided.
+        let net = match (l.next(), self.get(id).map(|p| p.net)) {
+            (Some("1"), Some('0')) => '0',
+            (Some("1"), _) => '1',
+            _ => '-',
+        };
+        let p = Package { id: id.into(), uid, label, activity: activity.into(), net };
         let tmp = format!("{}.tmp", p.apk());
         use std::io::Seek;
         file.rewind().map_err(err)?;
@@ -183,9 +200,9 @@ mod tests {
 
     #[test]
     fn list_round_trip_skips_damaged_lines() {
-        let t = "org.a.b\t10100\tДемо\torg.a.b.Main\nbroken\norg.c.d\t0\tx\ty\n";
+        let t = "org.a.b\t10100\tДемо\torg.a.b.Main\nbroken\norg.c.d\t0\tx\ty\norg.e.f\t10101\tx\ty\t0\n";
         let p = parse(t);
-        assert_eq!(p.len(), 1);
-        assert_eq!(p[0].label, "Демо");
+        assert_eq!(p.len(), 2);
+        assert_eq!((p[0].label.as_str(), p[0].net, p[1].net), ("Демо", '-', '0'));
     }
 }
