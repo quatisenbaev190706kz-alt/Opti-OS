@@ -25,7 +25,8 @@ const CG: &str = "/sys/fs/cgroup/apps";
 
 pub fn log(s: &str) {
     if let Ok(mut f) = fs::OpenOptions::new().write(true).open("/dev/kmsg") {
-        let _ = writeln!(f, "<6>init: {s}");
+        // One write is one record; writeln! would make several.
+        let _ = f.write_all(format!("<6>init: {s}\n").as_bytes());
     }
 }
 

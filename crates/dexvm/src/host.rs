@@ -11,7 +11,7 @@ use optikit::{Phase, Ui};
 const HOST: &str = "Lopti/Host;";
 pub const CORE: &str = "/system/framework/core.dex";
 
-struct AppHost {
+pub struct AppHost {
     vm: Vm,
     activity: String,
     started: bool,
@@ -34,6 +34,7 @@ pub fn open(core: Vec<u8>, apk: Vec<u8>) -> Result<Vm, String> {
     let m = manifest(&zip, "ru")?;
     vm.host.package = m.package;
     vm.host.application = m.application;
+    vm.host.theme = m.theme;
     vm.host.zip = Some(zip);
     Ok(vm)
 }
@@ -41,11 +42,15 @@ pub fn open(core: Vec<u8>, apk: Vec<u8>) -> Result<Vm, String> {
 pub fn run(apk: &str, activity: &str) -> Result<(), String> {
     let rd = |p: &str| std::fs::read(p).map_err(|e| format!("{p}: {e}"));
     let vm = open(rd(CORE)?, rd(apk)?)?;
-    let mut h = AppHost { vm, activity: activity.into(), started: false };
+    let mut h = AppHost::new(vm, activity);
     optikit::app::run(&mut h).map_err(|e| e.to_string())
 }
 
 impl AppHost {
+    pub fn new(vm: Vm, activity: &str) -> Self {
+        AppHost { vm, activity: activity.into(), started: false }
+    }
+
     /// Calls into Java. An exception nobody caught ends the app, as on Android.
     fn call(&mut self, name: &str, sig: &str, args: &[u32]) -> u64 {
         let r: R<u64> = self.vm.call_static(HOST, name, sig, args);
@@ -67,8 +72,18 @@ impl AppHost {
     }
 }
 
-impl App for AppHost {
-    fn frame(&mut self, ui: &mut Ui, cx: &mut Ctx) {
+impl AppHost {
+    pub fn toasts(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.vm.host.toasts)
+    }
+
+    pub fn go_back(&mut self) {
+        if self.started {
+            self.call("back", "()V", &[]);
+        }
+    }
+
+    pub fn draw(&mut self, ui: &mut Ui) {
         let h = &mut self.vm.host;
         h.dens = ui.dens;
         h.dark = ui.th.dark;
@@ -108,7 +123,13 @@ impl App for AppHost {
         }
         ui.cmds.append(&mut self.vm.host.cmds);
         ui.wants_keyboard = self.vm.host.keyboard;
-        for t in self.vm.host.toasts.drain(..) {
+    }
+}
+
+impl App for AppHost {
+    fn frame(&mut self, ui: &mut Ui, cx: &mut Ctx) {
+        self.draw(ui);
+        for t in self.toasts() {
             cx.toast(&t);
         }
         if std::mem::take(&mut self.vm.host.finished) {
@@ -117,9 +138,7 @@ impl App for AppHost {
     }
 
     fn back(&mut self, _cx: &mut Ctx) -> bool {
-        if self.started {
-            self.call("back", "()V", &[]);
-        }
+        self.go_back();
         true
     }
 

@@ -204,6 +204,7 @@ public class AlertDialog extends Dialog {
         public Builder setAdapter(ListAdapter a, final OnClickListener l) {
             ListView v = new ListView(d.getContext());
             v.setDivider(null);
+            v.setPadding(Theme.px(8), 0, Theme.px(8), 0);
             v.setAdapter(a);
             v.setOnItemClickListener(new AdapterView.OnItemClickListener() {
                 public void onItemClick(AdapterView<?> parent, View v, int i, long id) {

@@ -61,6 +61,49 @@ public class Resources {
         return getString(id);
     }
 
+    public String[] getStringArray(int id) {
+        String[] v = opti.Native.array(id);
+        if (v == null) throw missing(id, "array");
+        String[] out = new String[v.length / 2];
+        for (int i = 0; i < out.length; i++) out[i] = v[i * 2 + 1].substring(2);
+        return out;
+    }
+
+    public CharSequence[] getTextArray(int id) {
+        return getStringArray(id);
+    }
+
+    public int[] getIntArray(int id) {
+        String[] v = getStringArray(id);
+        int[] out = new int[v.length];
+        for (int i = 0; i < out.length; i++) out[i] = Integer.parseInt(v[i]);
+        return out;
+    }
+
+    /** Which form a number takes: 4 is "other", 6 "one", 8 "few", 9 "many", as the resource table counts them. */
+    private static int quantity(int n) {
+        n = Math.abs(n);
+        if (!opti.Native.language().equals("ru")) return n == 1 ? 6 : 4;
+        int d = n % 10, h = n % 100;
+        if (d == 1 && h != 11) return 6;
+        return d >= 2 && d <= 4 && (h < 12 || h > 14) ? 8 : 9;
+    }
+
+    public String getQuantityString(int id, int n) {
+        String[] v = opti.Native.array(id);
+        if (v == null) throw missing(id, "plurals");
+        String other = "";
+        for (int i = 0; i < v.length; i += 2) {
+            if (v[i].equals(String.valueOf(quantity(n)))) return v[i + 1].substring(2);
+            if (v[i].equals("4")) other = v[i + 1].substring(2);
+        }
+        return other;
+    }
+
+    public String getQuantityString(int id, int n, Object... args) {
+        return String.format(getQuantityString(id, n), args);
+    }
+
     public int getColor(int id) {
         return Integer.parseInt(value(id, "ci", "color"));
     }

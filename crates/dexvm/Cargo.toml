@@ -9,3 +9,7 @@ license.workspace = true
 libc.workspace = true
 miniz_oxide.workspace = true
 optikit.workspace = true
+
+[features]
+# `opti-dex exec` and `opti-dex preview`, for development on a desktop
+preview = []

@@ -40,6 +40,8 @@ public final class Native {
     public static native String application();
     /** "s:text", "r:id", "d:pixels", "f:float", "b:0 or 1", "c:argb", "i:int", or null. */
     public static native String resource(int id);
+    /** Items of an array or plurals: index or quantity, value, and so on; null if there is none. */
+    public static native String[] array(int id);
     /** "<", name, attribute count, then name and value of each, children, ">"; or null. */
     public static native String[] xml(int id);
 

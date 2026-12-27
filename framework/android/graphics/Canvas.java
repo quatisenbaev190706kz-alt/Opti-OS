@@ -376,6 +376,13 @@ public class Canvas {
             x -= p.getTextAlign() == Paint.Align.CENTER ? w / 2 : w;
         }
         Native.text(s, x(x, y), y(x, y), p.getTextSize() * scale(), p.opti$font(), color(p.getColor()));
+        int marks = p.getFlags() & (Paint.UNDERLINE_TEXT_FLAG | Paint.STRIKE_THRU_TEXT_FLAG);
+        if (marks == 0) return;
+        float size = p.getTextSize(), w = p.measureText(s), half = Math.max(1, size / 18) / 2;
+        Paint line = new Paint();
+        line.setColor(p.getColor());
+        if ((marks & Paint.STRIKE_THRU_TEXT_FLAG) != 0) drawRect(x, y - size * 0.26f - half, x + w, y - size * 0.26f + half, line);
+        if ((marks & Paint.UNDERLINE_TEXT_FLAG) != 0) drawRect(x, y + size * 0.12f - half, x + w, y + size * 0.12f + half, line);
     }
 
     public void drawText(CharSequence s, int from, int to, float x, float y, Paint p) {

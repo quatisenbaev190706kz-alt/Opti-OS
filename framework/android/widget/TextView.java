@@ -30,6 +30,8 @@ public class TextView extends View {
     final TextPaint paint = new TextPaint();
     CharSequence text = "";
     private CharSequence hint = "";
+    /** The app chose the colour: then it also decides what a disabled text looks like. */
+    private boolean colored;
     private int color = Theme.TEXT, hintColor = Theme.FAINT, gravity = Gravity.TOP | Gravity.LEFT;
     private int maxLines = Integer.MAX_VALUE, minLines = 1;
     boolean singleLine;
@@ -57,6 +59,7 @@ public class TextView extends View {
         Attrs a = (Attrs) set;
         paint.setTextSize(a.real("textSize", paint.getTextSize()));
         color = a.color("textColor", color);
+        colored = a.has("textColor");
         hintColor = a.color("textColorHint", hintColor);
         gravity = a.num("gravity", gravity);
         String family = a.str("fontFamily");
@@ -159,6 +162,7 @@ public class TextView extends View {
 
     public void setTextColor(int c) {
         color = c;
+        colored = true;
         invalidate();
     }
 
@@ -351,7 +355,7 @@ public class TextView extends View {
     protected void onDraw(Canvas c) {
         lay(Math.max(0, getWidth() - getPaddingLeft() - getPaddingRight() - extraLeft() - extraRight()));
         int k = text.length() == 0 ? hintColor : color;
-        paint.setColor(isEnabled() ? k : k & 0xffffff | (k >>> 24) * 2 / 5 << 24);
+        paint.setColor(isEnabled() || colored ? k : k & 0xffffff | (k >>> 24) * 2 / 5 << 24);
         paint.setStyle(Paint.Style.FILL);
         float y = textTop() - paint.ascent(), step = lineHeight();
         for (int i = 0; i < lines.length / 2; i++, y += step) {

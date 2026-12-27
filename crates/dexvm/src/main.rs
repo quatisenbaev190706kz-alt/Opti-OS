@@ -1,13 +1,19 @@
 //! `opti-dex inspect` reads an APK from stdin and prints its package, label
 //! and launcher activity. `opti-dex run <apk> <activity>` runs it.
+//! Built with the feature "preview" there is also:
 //! `opti-dex exec <framework.dex> <app.dex> <class>` calls the class's static
 //! `test()` and prints what it logs; tools/test-framework.sh uses it.
+//! `opti-dex preview <framework.dex> <apk> <command>...` runs an app without
+//! the system, see preview.rs.
 
 mod apk;
+mod attrs;
 mod dex;
 mod host;
 mod interp;
 mod native;
+#[cfg(feature = "preview")]
+mod preview;
 mod vm;
 
 use std::io::Read;
@@ -24,6 +30,7 @@ fn inspect() -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(feature = "preview")]
 fn exec(core: &str, app: &str, class: &str) -> Result<(), String> {
     let rd = |p: &str| std::fs::read(p).map_err(|e| format!("{p}: {e}"));
     let mut vm = vm::load(rd(core)?, vec![rd(app)?])?;
@@ -44,9 +51,12 @@ fn main() {
             }
             Ok(())
         }
+        #[cfg(feature = "preview")]
+        ["preview", core, apk, ref script @ ..] => preview::run(core, apk, script),
+        #[cfg(feature = "preview")]
         ["exec", core, app, class] => exec(core, app, class),
         ["run", apk, activity] => host::run(apk, activity),
-        _ => Err("usage: opti-dex inspect | run <apk> <activity> | exec <core> <dex> <class>".into()),
+        _ => Err("usage: opti-dex inspect | run <apk> <activity>".into()),
     };
     if let Err(e) = r {
         for l in e.lines() {

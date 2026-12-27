@@ -1,6 +1,7 @@
 //! Methods the framework declares `native`: strings, numbers, reflection
 //! basics, and the bridge to the screen (`opti.Native`).
 
+use crate::attrs;
 use crate::apk::{parse_xml, Element, Resources, Value, Zip};
 use crate::vm::{pretty, Body, Ref, Vm, R};
 use optikit::geom::Rect;
@@ -25,6 +26,7 @@ pub struct Host {
     pub zip: Option<Zip>,
     pub res: Resources,
     pub package: String,
+    pub theme: u32,
     pub application: Option<String>,
     /// What the app logs goes to standard output, not to the kernel log.
     pub console: bool,
@@ -256,10 +258,29 @@ fn encode(h: &Host, v: &Value) -> String {
     }
 }
 
+/// Attributes that point into the theme (?attr/name) get their value from
+/// there; None if it does not say.
+fn themed<'a>(h: &'a Host, v: &'a Value) -> Option<&'a Value> {
+    match v {
+        Value::Raw(2, id) => h.res.style(h.theme, &h.lang).into_iter().find(|i| i.0 == *id).map(|i| &i.1),
+        v => Some(v),
+    }
+    .filter(|v| !matches!(v, Value::Raw(2, _)))
+}
+
 fn flatten(h: &Host, e: &Element, out: &mut Vec<String>) {
-    out.extend(["<".into(), e.name.clone(), e.attrs.len().to_string()]);
-    for a in &e.attrs {
-        out.extend([a.name.clone(), encode(h, &a.value)]);
+    let mut attrs: Vec<(&str, &Value)> = e.attrs.iter().filter_map(|a| Some((a.name.as_str(), themed(h, &a.value)?))).collect();
+    if let Some((_, Value::Ref(id))) = attrs.iter().find(|a| a.0 == "style") {
+        for (id, v) in h.res.style(*id, &h.lang) {
+            let (Some(n), Some(v)) = (attrs::name(*id), themed(h, v)) else { continue };
+            if !attrs.iter().any(|a| a.0 == n) {
+                attrs.push((n, v));
+            }
+        }
+    }
+    out.extend(["<".into(), e.name.clone(), attrs.len().to_string()]);
+    for (n, v) in attrs {
+        out.extend([n.to_string(), encode(h, v)]);
     }
     e.children.iter().for_each(|c| flatten(h, c, out));
     out.push(">".into());
@@ -292,6 +313,14 @@ fn resource(vm: &mut Vm, a: usize) -> R<u64> {
         }
         None => Ok(0),
     }
+}
+
+/// The items of an array or of plurals: index (or quantity) and value in turn.
+fn array(vm: &mut Vm, a: usize) -> R<u64> {
+    let h = &vm.host;
+    let Some(b) = h.res.bag(vm.stack[a], &h.lang) else { return Ok(0) };
+    let v: Vec<String> = b.items.iter().flat_map(|i| [(i.0 & 0xffffff).to_string(), encode(h, &i.1)]).collect();
+    strings(vm, &v)
 }
 
 fn draw(vm: &mut Vm, op: Op) -> R<u64> {
@@ -643,6 +672,7 @@ pub fn table() -> HashMap<&'static str, NativeFn> {
             let op = Op::Arc { cx: f(vm, a), cy: f(vm, a + 1), r: f(vm, a + 2), w: f(vm, a + 3), a0: f(vm, a + 4), a1: f(vm, a + 5), c: vm.stack[a + 6] };
             draw(vm, op)
         };
+        "Lopti/Native;array(I)[Ljava/lang/String;" => array;
         "Lopti/Native;fill([F[II)V" => fill;
         "Lopti/Native;text(Ljava/lang/String;FFFII)V" => text;
         "Lopti/Native;textWidth(Ljava/lang/String;FI)F" => |vm, a| {

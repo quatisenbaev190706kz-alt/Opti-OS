@@ -114,8 +114,7 @@ public class ListView extends AdapterView<ListAdapter> {
         View v = adapter.getView(i, old, this);
         v.setTag(R_TYPE, type);
         addView(v, at);
-        int h = v.getLayoutParams().height;
-        v.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), h >= 0 ? MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY) : MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+        measureRow(v, width);
         return v;
     }
 
@@ -133,20 +132,33 @@ public class ListView extends AdapterView<ListAdapter> {
             return;
         }
         // Wraps its rows, as many as fit.
-        int room = MeasureSpec.getMode(h) == MeasureSpec.UNSPECIFIED ? Integer.MAX_VALUE : MeasureSpec.getSize(h), sum = getPaddingTop() + getPaddingBottom();
-        while (getChildCount() > 0) recycle(0);
-        for (int i = 0; i < getCount() && sum < room && i < 200; i++) {
-            sum += row(i, 0, width - getPaddingLeft() - getPaddingRight()).getMeasuredHeight();
-            recycle(0);
+        int room = MeasureSpec.getMode(h) == MeasureSpec.UNSPECIFIED ? Integer.MAX_VALUE : MeasureSpec.getSize(h), pad = getPaddingTop() + getPaddingBottom();
+        int inner = width - getPaddingLeft() - getPaddingRight(), sum = pad;
+        if (!stale && getChildCount() > 0) {
+            for (int i = 0; i < getChildCount(); i++) sum += measureRow(getChildAt(i), inner);
+            if (getChildCount() < getCount()) sum = Math.max(sum, getMeasuredHeight());
+        } else {
+            while (getChildCount() > 0) recycle(0);
+            for (int i = 0; i < getCount() && sum < room && i < 200; i++) {
+                sum += row(i, 0, inner).getMeasuredHeight();
+                recycle(0);
+            }
+            stale = true;
         }
-        stale = true;
         setMeasuredDimension(width, Math.min(room, sum));
     }
 
+    private int measureRow(View v, int width) {
+        int h = v.getLayoutParams().height;
+        v.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), h >= 0 ? MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY) : MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+        return v.getMeasuredHeight();
+    }
+
     protected void onLayout(boolean changed, int l, int t, int r, int b) {
-        // Any row may have changed its height; build what is in sight again.
-        while (getChildCount() > 0) recycle(getChildCount() - 1);
+        // Rows stay in place unless the data changed: a finger may be on one.
+        if (stale) while (getChildCount() > 0) recycle(getChildCount() - 1);
         stale = false;
+        for (int i = 0; i < getChildCount(); i++) measureRow(getChildAt(i), getWidth() - getPaddingLeft() - getPaddingRight());
         fill();
     }
 

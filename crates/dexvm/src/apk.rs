@@ -189,6 +189,18 @@ pub fn parse_xml(b: &[u8]) -> Res<Element> {
 pub struct Resources {
     /// id -> [(language, value)]
     values: HashMap<u32, Vec<(String, Value)>>,
+    bags: HashMap<u32, Vec<(String, Bag)>>,
+}
+
+/// A style, an array or plurals.
+pub struct Bag {
+    pub parent: u32,
+    /// (attribute id or index, value)
+    pub items: Vec<(u32, Value)>,
+}
+
+fn choose<'a, T>(v: &'a [(String, T)], lang: &str) -> Option<&'a T> {
+    v.iter().find(|v| v.0 == lang).or_else(|| v.iter().find(|v| v.0.is_empty())).or(v.first()).map(|v| &v.1)
 }
 
 impl Resources {
@@ -205,13 +217,17 @@ impl Resources {
                 1 => pool = string_pool(b, o)?,
                 0x200 => {
                     let pkg = u32_at(b, o + 8)?;
+                    let types = string_pool(b, o + u32_at(b, o + 268)? as usize)?;
                     let (mut p, end) = (o + head, o + size);
                     while p + 8 <= end {
                         let n = u32_at(b, p + 4)? as usize;
                         if n < 8 {
                             return Err("damaged resource table".into());
                         }
-                        if u16_at(b, p)? == 0x201 {
+                        // Ids are only names; their values mean nothing.
+                        let typ = *b.get(p + 8).ok_or("truncated file")? as usize;
+                        let ids = types.get(typ.wrapping_sub(1)).is_some_and(|t| t == "id");
+                        if u16_at(b, p)? == 0x201 && !ids {
                             r.table(b, p, pkg, &pool)?;
                         }
                         p += n;
@@ -239,11 +255,18 @@ impl Resources {
                 continue;
             }
             let e = start + off as usize;
+            let id = pkg << 24 | typ << 16 | entry;
+            let body = e + u16_at(b, e)? as usize;
             if u16_at(b, e + 2)? & 1 != 0 {
-                continue; // a bag: styles, arrays, plurals
+                let items = (0..u32_at(b, e + 12)? as usize)
+                    .map(|i| Ok((u32_at(b, body + 12 * i)?, Value::read(b, body + 12 * i + 4, pool)?)))
+                    .collect::<Res<_>>()?;
+                let bag = Bag { parent: u32_at(b, e + 8)?, items };
+                self.bags.entry(id).or_default().push((lang.clone(), bag));
+                continue;
             }
-            let val = Value::read(b, e + u16_at(b, e)? as usize, pool)?;
-            self.values.entry(pkg << 24 | typ << 16 | entry).or_default().push((lang.clone(), val));
+            let val = Value::read(b, body, pool)?;
+            self.values.entry(id).or_default().push((lang.clone(), val));
         }
         Ok(())
     }
@@ -251,14 +274,31 @@ impl Resources {
     /// Follows references; prefers `lang`, then the default configuration.
     pub fn get(&self, mut id: u32, lang: &str) -> Option<&Value> {
         for _ in 0..8 {
-            let v = self.values.get(&id)?;
-            let v = v.iter().find(|v| v.0 == lang).or_else(|| v.iter().find(|v| v.0.is_empty())).or(v.first())?;
-            match &v.1 {
+            match choose(self.values.get(&id)?, lang)? {
                 Value::Ref(n) if *n != 0 => id = *n,
                 v => return Some(v),
             }
         }
         None
+    }
+
+    pub fn bag(&self, id: u32, lang: &str) -> Option<&Bag> {
+        choose(self.bags.get(&id)?, lang)
+    }
+
+    /// Attributes of a style and the styles it extends, the nearest first.
+    pub fn style(&self, mut id: u32, lang: &str) -> Vec<&(u32, Value)> {
+        let mut out: Vec<&(u32, Value)> = Vec::new();
+        for _ in 0..32 {
+            let Some(b) = self.bag(id, lang) else { break };
+            for i in &b.items {
+                if !out.iter().any(|o| o.0 == i.0) {
+                    out.push(i);
+                }
+            }
+            id = b.parent;
+        }
+        out
     }
 
     pub fn string(&self, v: &Value, lang: &str) -> Option<String> {
@@ -279,6 +319,8 @@ pub struct Manifest {
     pub activity: String,
     /// class of the Application object, if the app has its own
     pub application: Option<String>,
+    /// style resource, 0 if none
+    pub theme: u32,
 }
 
 pub fn manifest(z: &Zip, lang: &str) -> Res<Manifest> {
@@ -310,5 +352,9 @@ pub fn manifest(z: &Zip, lang: &str) -> Res<Manifest> {
     let activity = class(text(main.attr("name")).ok_or("activity without a name")?);
     let application = text(app.attr("name")).map(class);
     let label = text(main.attr("label")).or_else(|| text(app.attr("label"))).unwrap_or_else(|| package.clone());
-    Ok(Manifest { package, label, activity, application })
+    let theme = match main.attr("theme").or_else(|| app.attr("theme")) {
+        Some(Value::Ref(id)) => *id,
+        _ => 0,
+    };
+    Ok(Manifest { package, label, activity, application, theme })
 }
