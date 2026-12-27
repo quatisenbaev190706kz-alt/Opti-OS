@@ -1,9 +1,11 @@
 [package]
 name = "opti-dex"
+description = "Runs Android APKs: DEX interpreter plus a host for the framework in /framework"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
 libc.workspace = true
+miniz_oxide.workspace = true
 optikit.workspace = true

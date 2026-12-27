@@ -1,1 +1,43 @@
-fn main() {}
+//! `opti-dex inspect` reads an APK from stdin and prints its package, label
+//! and launcher activity. `opti-dex run <apk> <activity>` runs it.
+
+mod apk;
+mod dex;
+mod host;
+mod interp;
+mod native;
+mod vm;
+
+use std::io::Read;
+
+fn inspect() -> Result<(), String> {
+    let mut b = Vec::new();
+    std::io::stdin().take(512 << 20).read_to_end(&mut b).map_err(|e| e.to_string())?;
+    let z = apk::Zip::new(b)?;
+    if !z.has("classes.dex") {
+        return Err("the APK contains no code".into());
+    }
+    let m = apk::manifest(&z, "ru")?;
+    println!("{}\n{}\n{}", m.package, m.label.replace(['\n', '\t'], " "), m.activity);
+    Ok(())
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let r = match a.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["inspect"] => {
+            if let Err(e) = inspect() {
+                println!("error: {e}");
+            }
+            Ok(())
+        }
+        ["run", apk, activity] => host::run(apk, activity),
+        _ => Err("usage: opti-dex inspect | run <apk> <activity>".into()),
+    };
+    if let Err(e) = r {
+        for l in e.lines() {
+            optikit::log!("opti-dex: {l}");
+        }
+        std::process::exit(1);
+    }
+}

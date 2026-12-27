@@ -1,0 +1,565 @@
+//! Methods the framework declares `native`: strings, numbers, reflection
+//! basics, and the bridge to the screen (`opti.Native`).
+
+use crate::apk::{parse_xml, Element, Resources, Value, Zip};
+use crate::vm::{pretty, Body, Ref, Vm, R};
+use optikit::geom::Rect;
+use optikit::scene::{Cmd, Op};
+use optikit::{font, Font};
+use std::collections::HashMap;
+
+/// Receives the index of the first argument on the VM stack.
+pub type NativeFn = fn(&mut Vm, usize) -> R<u64>;
+
+#[derive(Default)]
+pub struct Host {
+    pub dens: f32,
+    pub dark: bool,
+    pub lang: String,
+    pub cmds: Vec<Cmd>,
+    pub clip: Rect,
+    pub toasts: Vec<String>,
+    pub finished: bool,
+    pub keyboard: bool,
+    pub zip: Option<Zip>,
+    pub res: Resources,
+}
+
+const STYLES: [Font; 4] = [Font::Regular, Font::Bold, Font::Light, Font::Mono];
+
+fn f(vm: &Vm, i: usize) -> f32 {
+    f32::from_bits(vm.stack[i])
+}
+fn wide(vm: &Vm, i: usize) -> u64 {
+    vm.stack[i] as u64 | (vm.stack[i + 1] as u64) << 32
+}
+fn d(vm: &Vm, i: usize) -> f64 {
+    f64::from_bits(wide(vm, i))
+}
+fn bits(v: f32) -> R<u64> {
+    Ok(v.to_bits() as u64)
+}
+fn int(v: i32) -> R<u64> {
+    Ok(v as u32 as u64)
+}
+
+/// Double.toString and Float.toString as Java defines them.
+fn java_number(plain: String, sci: String, v: f64) -> String {
+    let dot = |s: String| if s.contains('.') { s } else { s + ".0" };
+    if v.is_nan() {
+        "NaN".into()
+    } else if v.is_infinite() {
+        if v > 0.0 { "Infinity" } else { "-Infinity" }.into()
+    } else if v == 0.0 || (1e-3..1e7).contains(&v.abs()) {
+        dot(plain)
+    } else {
+        let (m, e) = sci.split_once('e').unwrap();
+        format!("{}E{e}", dot(m.into()))
+    }
+}
+
+fn builder<'a>(vm: &'a mut Vm, i: usize) -> &'a mut Vec<u16> {
+    let r = vm.stack[i] as usize;
+    match &mut vm.objs[r].body {
+        Body::Builder(v) => v,
+        _ => panic!("not a StringBuilder"),
+    }
+}
+
+fn append(vm: &mut Vm, a: usize, s: &str) -> R<u64> {
+    builder(vm, a).extend(s.encode_utf16());
+    Ok(vm.stack[a] as u64)
+}
+
+fn chars(vm: &mut Vm, r: Ref) -> R<Vec<u16>> {
+    match &vm.objs[r as usize].body {
+        Body::Chars(v) => Ok(v.clone()),
+        _ => Err(vm.throw("Ljava/lang/NullPointerException;", "char array is null")),
+    }
+}
+
+fn set_str(vm: &mut Vm, a: usize, v: &[u16]) -> R<u64> {
+    let r = vm.stack[a] as usize;
+    vm.objs[r].body = Body::Str(v.into());
+    Ok(0)
+}
+
+/// Checks a Java range and returns it as usize bounds.
+fn range(vm: &mut Vm, from: u32, to: u32, len: usize) -> R<(usize, usize)> {
+    let (a, b) = (from as i32, to as i32);
+    if a < 0 || b < a || b as usize > len {
+        let m = format!("begin {a}, end {b}, length {len}");
+        return Err(vm.throw("Ljava/lang/StringIndexOutOfBoundsException;", &m));
+    }
+    Ok((a as usize, b as usize))
+}
+
+fn find(h: &[u16], n: &[u16], from: i32) -> i32 {
+    let from = from.max(0) as usize;
+    if n.is_empty() {
+        return from.min(h.len()) as i32;
+    }
+    (from..(h.len() + 1).saturating_sub(n.len())).find(|&i| h[i..].starts_with(n)).map_or(-1, |i| i as i32)
+}
+
+fn parsed<T: std::str::FromStr>(vm: &mut Vm, a: usize) -> R<T> {
+    let s = vm.text(vm.stack[a])?;
+    s.trim().parse().map_err(|_| vm.throw("Ljava/lang/NumberFormatException;", &format!("For input string: \"{s}\"")))
+}
+
+fn arraycopy(vm: &mut Vm, a: usize) -> R<u64> {
+    let [src, sp, dst, dp, n] = [0, 1, 2, 3, 4].map(|i| vm.stack[a + i]);
+    if src == 0 || dst == 0 {
+        return Err(vm.throw("Ljava/lang/NullPointerException;", "arraycopy"));
+    }
+    macro_rules! copy {
+        ($($v:ident),*) => {
+            match (&vm.objs[src as usize].body, &vm.objs[dst as usize].body) {
+                $((Body::$v(s), Body::$v(d)) => {
+                    let ok = |p: u32, l: usize| (p as i32) >= 0 && (n as i32) >= 0 && p as usize + n as usize <= l;
+                    if !ok(sp, s.len()) || !ok(dp, d.len()) {
+                        let m = format!("src {sp}/{}, dst {dp}/{}, count {}", s.len(), d.len(), n as i32);
+                        return Err(vm.throw("Ljava/lang/ArrayIndexOutOfBoundsException;", &m));
+                    }
+                    let (sp, dp, n) = (sp as usize, dp as usize, n as usize);
+                    if src == dst {
+                        if let Body::$v(v) = &mut vm.objs[src as usize].body { v.copy_within(sp..sp + n, dp); }
+                    } else {
+                        let t = s[sp..sp + n].to_vec();
+                        if let Body::$v(v) = &mut vm.objs[dst as usize].body { v[dp..dp + n].copy_from_slice(&t); }
+                    }
+                })*
+                _ => return Err(vm.throw("Ljava/lang/ArrayStoreException;", "arraycopy between different types")),
+            }
+        };
+    }
+    copy!(Bytes, Chars, Shorts, Ints, Longs, Refs);
+    Ok(0)
+}
+
+fn clone(vm: &mut Vm, a: usize) -> R<u64> {
+    let r = vm.stack[a];
+    let o = &vm.objs[r as usize];
+    let class = o.class;
+    let body = match &o.body {
+        Body::Fields(v) => Body::Fields(v.clone()),
+        Body::Bytes(v) => Body::Bytes(v.clone()),
+        Body::Chars(v) => Body::Chars(v.clone()),
+        Body::Shorts(v) => Body::Shorts(v.clone()),
+        Body::Ints(v) => Body::Ints(v.clone()),
+        Body::Longs(v) => Body::Longs(v.clone()),
+        Body::Refs(v) => Body::Refs(v.clone()),
+        _ => return Err(vm.throw("Ljava/lang/CloneNotSupportedException;", "")),
+    };
+    Ok(vm.alloc(class, body) as u64)
+}
+
+fn new_instance(vm: &mut Vm, a: usize) -> R<u64> {
+    let Body::Class(c) = vm.objs[vm.stack[a] as usize].body else { unreachable!() };
+    vm.init_class(c)?;
+    let Some(m) = vm.find(c, "<init>", "()V").filter(|m| vm.methods[*m as usize].class == c) else {
+        let n = pretty(&vm.classes[c as usize].name.clone());
+        return Err(vm.throw("Ljava/lang/InstantiationException;", &format!("{n} has no empty constructor")));
+    };
+    let o = vm.new_object(c);
+    vm.roots.push(o);
+    let r = vm.call(m, &[o]);
+    vm.roots.pop();
+    r.map(|_| o as u64)
+}
+
+fn class_for_name(vm: &mut Vm, a: usize) -> R<u64> {
+    let n = vm.text(vm.stack[a])?;
+    let known = format!("L{};", n.replace('.', "/"));
+    if !vm.dexes.iter().any(|d| d.dex.classes.contains_key(known.as_str())) {
+        return Err(vm.throw("Ljava/lang/ClassNotFoundException;", &n));
+    }
+    let c = vm.class(&known)?;
+    Ok(vm.mirror(c) as u64)
+}
+
+fn class_name(vm: &mut Vm, a: usize) -> R<u64> {
+    let Body::Class(c) = vm.objs[vm.stack[a] as usize].body else { unreachable!() };
+    let n = pretty(&vm.classes[c as usize].name.clone());
+    Ok(vm.string(&n) as u64)
+}
+
+fn strings(vm: &mut Vm, v: &[String]) -> R<u64> {
+    let c = vm.class("[Ljava/lang/String;")?;
+    let arr = vm.new_array(c, v.len() as i32)?;
+    for (i, s) in v.iter().enumerate() {
+        let r = vm.string(s);
+        if let Body::Refs(b) = &mut vm.objs[arr as usize].body {
+            b[i] = r;
+        }
+    }
+    Ok(arr as u64)
+}
+
+/// Pixels in a packed dimension.
+fn dimension(v: u32, dens: f32) -> f32 {
+    let m = (v & 0xffffff00) as i32 as f32 * [1.0 / 256.0, 1.0 / 32768.0, 1.0 / 8388608.0, 1.0 / 2147483648.0][(v >> 4 & 3) as usize];
+    m * match v & 15 {
+        0 => 1.0,
+        3 => dens * 160.0 / 72.0,
+        4 => dens * 160.0,
+        5 => dens * 160.0 / 25.4,
+        _ => dens,
+    }
+}
+
+/// Text form of a value for the Java side: a type letter, a colon, the value.
+fn encode(h: &Host, v: &Value) -> String {
+    let v = match v {
+        Value::Ref(id) => h.res.get(*id, &h.lang).filter(|v| !matches!(v, Value::Str(s) if s.ends_with(".xml"))).unwrap_or(v),
+        v => v,
+    };
+    match v {
+        Value::Ref(id) => format!("r:{}", *id as i32),
+        Value::Str(s) => format!("s:{s}"),
+        Value::Raw(5, d) => format!("d:{}", dimension(*d, h.dens)),
+        Value::Raw(4, d) => format!("f:{}", f32::from_bits(*d)),
+        Value::Raw(0x12, d) => format!("b:{}", (*d != 0) as u8),
+        Value::Raw(0x1c..=0x1f, d) => format!("c:{}", *d as i32),
+        Value::Raw(_, d) => format!("i:{}", *d as i32),
+    }
+}
+
+fn flatten(h: &Host, e: &Element, out: &mut Vec<String>) {
+    out.extend(["<".into(), e.name.clone(), e.attrs.len().to_string()]);
+    for a in &e.attrs {
+        out.extend([a.name.clone(), encode(h, &a.value)]);
+    }
+    e.children.iter().for_each(|c| flatten(h, c, out));
+    out.push(">".into());
+}
+
+/// Compiled XML resource as a flat token list, null if there is none.
+fn xml(vm: &mut Vm, a: usize) -> R<u64> {
+    let h = &vm.host;
+    let path = match h.res.get(vm.stack[a], &h.lang) {
+        Some(Value::Str(s)) if s.ends_with(".xml") => s.clone(),
+        _ => return Ok(0),
+    };
+    let parsed = h.zip.as_ref().ok_or("no APK".to_string()).and_then(|z| parse_xml(&z.read(&path)?));
+    match parsed {
+        Ok(e) => {
+            let mut v = Vec::new();
+            flatten(h, &e, &mut v);
+            strings(vm, &v)
+        }
+        Err(e) => Err(vm.throw("Ljava/lang/RuntimeException;", &format!("{path}: {e}"))),
+    }
+}
+
+fn resource(vm: &mut Vm, a: usize) -> R<u64> {
+    let h = &vm.host;
+    match h.res.get(vm.stack[a], &h.lang) {
+        Some(v) => {
+            let s = encode(h, v);
+            Ok(vm.string(&s) as u64)
+        }
+        None => Ok(0),
+    }
+}
+
+fn draw(vm: &mut Vm, op: Op) -> R<u64> {
+    let c = Cmd { clip: vm.host.clip, op };
+    if !c.bounds().is_empty() {
+        vm.host.cmds.push(c);
+    }
+    Ok(0)
+}
+
+fn rect(vm: &mut Vm, a: usize) -> R<u64> {
+    let (l, t) = (f(vm, a).round() as i32, f(vm, a + 1).round() as i32);
+    let r = Rect::new(l, t, f(vm, a + 2).round() as i32 - l, f(vm, a + 3).round() as i32 - t);
+    let (rad, c) = (f(vm, a + 4), vm.stack[a + 5]);
+    draw(vm, if rad > 0.0 { Op::RRect { r, rad, c } } else { Op::Rect { r, c } })
+}
+
+fn text(vm: &mut Vm, a: usize) -> R<u64> {
+    let s = vm.text(vm.stack[a])?;
+    let (x, y) = (f(vm, a + 1).round() as i32, f(vm, a + 2).round() as i32);
+    let (sz, ft) = (f(vm, a + 3).round().clamp(1.0, 1000.0) as u16, STYLES[vm.stack[a + 4] as usize & 3]);
+    let w = font::width(ft, sz, &s).ceil() as i32;
+    let c = vm.stack[a + 5];
+    draw(vm, Op::Text { x, y, w, f: ft, sz, c, s: s.into() })
+}
+
+fn wrap(vm: &mut Vm, a: usize) -> R<u64> {
+    let s = vm.text(vm.stack[a])?;
+    let (sz, ft) = (f(vm, a + 1).round().clamp(1.0, 1000.0) as u16, STYLES[vm.stack[a + 2] as usize & 3]);
+    let lines = font::wrap(ft, sz, &s, f(vm, a + 3));
+    // Byte offsets to UTF-16 offsets.
+    let mut at = vec![0u32; s.len() + 1];
+    let mut n = 0;
+    for (i, c) in s.char_indices() {
+        at[i] = n;
+        n += c.len_utf16() as u32;
+    }
+    at[s.len()] = n;
+    let v = lines.iter().flat_map(|&(a, b)| [at[a], at[b]]).collect();
+    let c = vm.class("[I")?;
+    Ok(vm.alloc(c, Body::Ints(v)) as u64)
+}
+
+/// Files live in the app's private directory, which is the working directory.
+fn file_name(vm: &mut Vm, a: usize) -> R<String> {
+    Ok(vm.text(vm.stack[a])?.replace(['/', '\0'], "_"))
+}
+
+macro_rules! natives {
+    ($($key:literal => $f:expr;)*) => {{
+        let mut t: HashMap<&'static str, NativeFn> = HashMap::new();
+        $( t.insert($key, $f); )*
+        t
+    }};
+}
+
+pub fn table() -> HashMap<&'static str, NativeFn> {
+    natives! {
+        "Ljava/lang/Object;getClass()Ljava/lang/Class;" => |vm, a| { let c = vm.objs[vm.stack[a] as usize].class; Ok(vm.mirror(c) as u64) };
+        "Ljava/lang/Object;hashCode()I" => |vm, a| Ok(vm.stack[a] as u64);
+        "Ljava/lang/Object;clone()Ljava/lang/Object;" => clone;
+        "Ljava/lang/Class;getName()Ljava/lang/String;" => class_name;
+        "Ljava/lang/Class;newInstance()Ljava/lang/Object;" => new_instance;
+        "Ljava/lang/Class;forName(Ljava/lang/String;)Ljava/lang/Class;" => class_for_name;
+        "Ljava/lang/Class;isInstance(Ljava/lang/Object;)Z" => |vm, a| {
+            let Body::Class(c) = vm.objs[vm.stack[a] as usize].body else { unreachable!() };
+            let o = vm.stack[a + 1];
+            Ok((o != 0 && vm.assignable(vm.objs[o as usize].class, c)) as u64)
+        };
+        "Ljava/lang/Class;arrayOf(I)[Ljava/lang/Object;" => |vm, a| {
+            // For an array class: a new array of the same type.
+            let Body::Class(c) = vm.objs[vm.stack[a] as usize].body else { unreachable!() };
+            Ok(vm.new_array(c, vm.stack[a + 1] as i32)? as u64)
+        };
+        "Ljava/lang/System;arraycopy(Ljava/lang/Object;ILjava/lang/Object;II)V" => arraycopy;
+        "Ljava/lang/System;currentTimeMillis()J" => |_, _| {
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+            Ok(t.map_or(0, |t| t.as_millis() as u64))
+        };
+        "Ljava/lang/System;nanoTime()J" => |_, _| {
+            let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+            unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
+            Ok(t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64)
+        };
+        "Ljava/lang/System;identityHashCode(Ljava/lang/Object;)I" => |vm, a| Ok(vm.stack[a] as u64);
+        "Ljava/lang/System;gc()V" => |vm, _| { vm.collect(); Ok(0) };
+        "Ljava/lang/Throwable;stack()Ljava/lang/String;" => |vm, _| { let t = vm.trace(); Ok(vm.string(&t) as u64) };
+
+        "Ljava/lang/String;length()I" => |vm, a| Ok(vm.units(vm.stack[a])?.len() as u64);
+        "Ljava/lang/String;charAt(I)C" => |vm, a| {
+            let s = vm.units(vm.stack[a])?;
+            let i = vm.stack[a + 1];
+            match s.get(i as usize) {
+                Some(c) => Ok(*c as u64),
+                None => {
+                    let m = format!("length={}; index={}", s.len(), i as i32);
+                    Err(vm.throw("Ljava/lang/StringIndexOutOfBoundsException;", &m))
+                }
+            }
+        };
+        "Ljava/lang/String;<init>()V" => |_, _| Ok(0);
+        "Ljava/lang/String;<init>(Ljava/lang/String;)V" => |vm, a| { let s = vm.units(vm.stack[a + 1])?; set_str(vm, a, &s) };
+        "Ljava/lang/String;<init>([C)V" => |vm, a| { let s = chars(vm, vm.stack[a + 1])?; set_str(vm, a, &s) };
+        "Ljava/lang/String;<init>([CII)V" => |vm, a| {
+            let s = chars(vm, vm.stack[a + 1])?;
+            let (from, n) = (vm.stack[a + 2], vm.stack[a + 3]);
+            let (x, y) = range(vm, from, from.wrapping_add(n), s.len())?;
+            set_str(vm, a, &s[x..y])
+        };
+        "Ljava/lang/String;equals(Ljava/lang/Object;)Z" => |vm, a| {
+            Ok(match (&vm.objs[vm.stack[a] as usize].body, &vm.objs[vm.stack[a + 1] as usize].body) {
+                (Body::Str(x), Body::Str(y)) => (x == y) as u64,
+                _ => 0,
+            })
+        };
+        "Ljava/lang/String;hashCode()I" => |vm, a| {
+            let s = vm.units(vm.stack[a])?;
+            Ok(s.iter().fold(0u32, |h, c| h.wrapping_mul(31).wrapping_add(*c as u32)) as u64)
+        };
+        "Ljava/lang/String;compareTo(Ljava/lang/String;)I" => |vm, a| {
+            let (x, y) = (vm.units(vm.stack[a])?, vm.units(vm.stack[a + 1])?);
+            let d = x.iter().zip(y.iter()).find(|(p, q)| p != q).map(|(p, q)| *p as i32 - *q as i32);
+            int(d.unwrap_or(x.len() as i32 - y.len() as i32))
+        };
+        "Ljava/lang/String;indexOf(II)I" => |vm, a| {
+            let s = vm.units(vm.stack[a])?;
+            let c = vm.stack[a + 1] as u16;
+            int(find(&s, &[c], vm.stack[a + 2] as i32))
+        };
+        "Ljava/lang/String;indexOf(Ljava/lang/String;I)I" => |vm, a| {
+            let (s, n) = (vm.units(vm.stack[a])?, vm.units(vm.stack[a + 1])?);
+            int(find(&s, &n, vm.stack[a + 2] as i32))
+        };
+        "Ljava/lang/String;lastIndexOf(Ljava/lang/String;)I" => |vm, a| {
+            let (s, n) = (vm.units(vm.stack[a])?, vm.units(vm.stack[a + 1])?);
+            int((0..(s.len() + 1).saturating_sub(n.len())).rev().find(|&i| s[i..].starts_with(&n)).map_or(-1, |i| i as i32))
+        };
+        "Ljava/lang/String;startsWith(Ljava/lang/String;I)Z" => |vm, a| {
+            let (s, n) = (vm.units(vm.stack[a])?, vm.units(vm.stack[a + 1])?);
+            Ok(s.get(vm.stack[a + 2] as usize..).is_some_and(|s| s.starts_with(&n)) as u64)
+        };
+        "Ljava/lang/String;substring(II)Ljava/lang/String;" => |vm, a| {
+            let s = vm.units(vm.stack[a])?;
+            let (x, y) = range(vm, vm.stack[a + 1], vm.stack[a + 2], s.len())?;
+            Ok(vm.string16(s[x..y].into()) as u64)
+        };
+        "Ljava/lang/String;replace(CC)Ljava/lang/String;" => |vm, a| {
+            let s = vm.units(vm.stack[a])?;
+            let (x, y) = (vm.stack[a + 1] as u16, vm.stack[a + 2] as u16);
+            let v: Vec<u16> = s.iter().map(|c| if *c == x { y } else { *c }).collect();
+            Ok(vm.string16(v.into()) as u64)
+        };
+        "Ljava/lang/String;toLowerCase()Ljava/lang/String;" => |vm, a| { let s = vm.text(vm.stack[a])?.to_lowercase(); Ok(vm.string(&s) as u64) };
+        "Ljava/lang/String;toUpperCase()Ljava/lang/String;" => |vm, a| { let s = vm.text(vm.stack[a])?.to_uppercase(); Ok(vm.string(&s) as u64) };
+        "Ljava/lang/String;toCharArray()[C" => |vm, a| {
+            let s = vm.units(vm.stack[a])?.to_vec();
+            let c = vm.class("[C")?;
+            Ok(vm.alloc(c, Body::Chars(s)) as u64)
+        };
+        "Ljava/lang/String;intern()Ljava/lang/String;" => |vm, a| { let s = vm.units(vm.stack[a])?; Ok(vm.intern(s) as u64) };
+        "Ljava/lang/String;getBytes()[B" => |vm, a| {
+            let s = vm.text(vm.stack[a])?;
+            let c = vm.class("[B")?;
+            Ok(vm.alloc(c, Body::Bytes(s.bytes().map(|b| b as i8).collect())) as u64)
+        };
+
+        "Ljava/lang/StringBuilder;<init>()V" => |_, _| Ok(0);
+        "Ljava/lang/StringBuilder;<init>(I)V" => |_, _| Ok(0);
+        "Ljava/lang/StringBuilder;<init>(Ljava/lang/String;)V" => |vm, a| { let s = vm.text(vm.stack[a + 1])?; append(vm, a, &s) };
+        "Ljava/lang/StringBuilder;append(Ljava/lang/String;)Ljava/lang/StringBuilder;" => |vm, a| {
+            let s = if vm.stack[a + 1] == 0 { "null".encode_utf16().collect::<Vec<_>>().into() } else { vm.units(vm.stack[a + 1])? };
+            builder(vm, a).extend_from_slice(&s);
+            Ok(vm.stack[a] as u64)
+        };
+        "Ljava/lang/StringBuilder;append(C)Ljava/lang/StringBuilder;" => |vm, a| { let c = vm.stack[a + 1] as u16; builder(vm, a).push(c); Ok(vm.stack[a] as u64) };
+        "Ljava/lang/StringBuilder;append(I)Ljava/lang/StringBuilder;" => |vm, a| { let s = (vm.stack[a + 1] as i32).to_string(); append(vm, a, &s) };
+        "Ljava/lang/StringBuilder;append(J)Ljava/lang/StringBuilder;" => |vm, a| { let s = (wide(vm, a + 1) as i64).to_string(); append(vm, a, &s) };
+        "Ljava/lang/StringBuilder;length()I" => |vm, a| Ok(builder(vm, a).len() as u64);
+        "Ljava/lang/StringBuilder;toString()Ljava/lang/String;" => |vm, a| { let s = builder(vm, a).as_slice().into(); Ok(vm.string16(s) as u64) };
+        "Ljava/lang/StringBuilder;charAt(I)C" => |vm, a| {
+            let i = vm.stack[a + 1];
+            let n = builder(vm, a).len();
+            range(vm, i, i.wrapping_add(1), n)?;
+            Ok(builder(vm, a)[i as usize] as u64)
+        };
+        "Ljava/lang/StringBuilder;setCharAt(IC)V" => |vm, a| {
+            let (i, c, n) = (vm.stack[a + 1], vm.stack[a + 2] as u16, builder(vm, a).len());
+            range(vm, i, i.wrapping_add(1), n)?;
+            builder(vm, a)[i as usize] = c;
+            Ok(0)
+        };
+        "Ljava/lang/StringBuilder;replace(IILjava/lang/String;)Ljava/lang/StringBuilder;" => |vm, a| {
+            let s = vm.units(vm.stack[a + 3])?;
+            let n = builder(vm, a).len();
+            let end = (vm.stack[a + 2] as i32).min(n as i32) as u32;
+            let (x, y) = range(vm, vm.stack[a + 1], end, n)?;
+            builder(vm, a).splice(x..y, s.iter().copied());
+            Ok(vm.stack[a] as u64)
+        };
+        "Ljava/lang/StringBuilder;setLength(I)V" => |vm, a| { let n = vm.stack[a + 1] as usize; builder(vm, a).resize(n, 0); Ok(0) };
+        "Ljava/lang/StringBuilder;reverse()Ljava/lang/StringBuilder;" => |vm, a| { builder(vm, a).reverse(); Ok(vm.stack[a] as u64) };
+
+        "Ljava/lang/Integer;parseInt(Ljava/lang/String;)I" => |vm, a| int(parsed(vm, a)?);
+        "Ljava/lang/Long;parseLong(Ljava/lang/String;)J" => |vm, a| Ok(parsed::<i64>(vm, a)? as u64);
+        "Ljava/lang/Double;parseDouble(Ljava/lang/String;)D" => |vm, a| Ok(parsed::<f64>(vm, a)?.to_bits());
+        "Ljava/lang/Double;toString(D)Ljava/lang/String;" => |vm, a| { let v = d(vm, a); let s = java_number(format!("{v}"), format!("{v:e}"), v); Ok(vm.string(&s) as u64) };
+        "Ljava/lang/Double;doubleToRawLongBits(D)J" => |vm, a| Ok(wide(vm, a));
+        "Ljava/lang/Double;longBitsToDouble(J)D" => |vm, a| Ok(wide(vm, a));
+        "Ljava/lang/Double;fixed(DI)Ljava/lang/String;" => |vm, a| { let s = format!("{:.*}", vm.stack[a + 2] as usize & 63, d(vm, a)); Ok(vm.string(&s) as u64) };
+        "Ljava/lang/Float;toString(F)Ljava/lang/String;" => |vm, a| { let v = f(vm, a); let s = java_number(format!("{v}"), format!("{v:e}"), v as f64); Ok(vm.string(&s) as u64) };
+        "Ljava/lang/Float;floatToRawIntBits(F)I" => |vm, a| Ok(vm.stack[a] as u64);
+        "Ljava/lang/Float;intBitsToFloat(I)F" => |vm, a| Ok(vm.stack[a] as u64);
+        "Ljava/lang/Character;isLetter(C)Z" => |vm, a| Ok(char::from_u32(vm.stack[a]).is_some_and(char::is_alphabetic) as u64);
+        "Ljava/lang/Character;toUpperCase(C)C" => |vm, a| Ok(char::from_u32(vm.stack[a]).map_or(vm.stack[a], |c| c.to_uppercase().next().unwrap() as u32) as u64);
+        "Ljava/lang/Character;toLowerCase(C)C" => |vm, a| Ok(char::from_u32(vm.stack[a]).map_or(vm.stack[a], |c| c.to_lowercase().next().unwrap() as u32) as u64);
+
+        "Ljava/lang/Math;sin(D)D" => |vm, a| Ok(d(vm, a).sin().to_bits());
+        "Ljava/lang/Math;cos(D)D" => |vm, a| Ok(d(vm, a).cos().to_bits());
+        "Ljava/lang/Math;tan(D)D" => |vm, a| Ok(d(vm, a).tan().to_bits());
+        "Ljava/lang/Math;asin(D)D" => |vm, a| Ok(d(vm, a).asin().to_bits());
+        "Ljava/lang/Math;acos(D)D" => |vm, a| Ok(d(vm, a).acos().to_bits());
+        "Ljava/lang/Math;atan(D)D" => |vm, a| Ok(d(vm, a).atan().to_bits());
+        "Ljava/lang/Math;atan2(DD)D" => |vm, a| Ok(d(vm, a).atan2(d(vm, a + 2)).to_bits());
+        "Ljava/lang/Math;pow(DD)D" => |vm, a| Ok(d(vm, a).powf(d(vm, a + 2)).to_bits());
+        "Ljava/lang/Math;sqrt(D)D" => |vm, a| Ok(d(vm, a).sqrt().to_bits());
+        "Ljava/lang/Math;exp(D)D" => |vm, a| Ok(d(vm, a).exp().to_bits());
+        "Ljava/lang/Math;log(D)D" => |vm, a| Ok(d(vm, a).ln().to_bits());
+        "Ljava/lang/Math;log10(D)D" => |vm, a| Ok(d(vm, a).log10().to_bits());
+        "Ljava/lang/Math;floor(D)D" => |vm, a| Ok(d(vm, a).floor().to_bits());
+        "Ljava/lang/Math;ceil(D)D" => |vm, a| Ok(d(vm, a).ceil().to_bits());
+        "Ljava/lang/Math;rint(D)D" => |vm, a| Ok(d(vm, a).round_ties_even().to_bits());
+
+        "Lopti/Native;log(Ljava/lang/String;)V" => |vm, a| { let s = vm.text(vm.stack[a])?; optikit::log!("app: {s}"); Ok(0) };
+        "Lopti/Native;density()F" => |vm, _| bits(vm.host.dens);
+        "Lopti/Native;dark()Z" => |vm, _| Ok(vm.host.dark as u64);
+        "Lopti/Native;language()Ljava/lang/String;" => |vm, _| { let l = vm.host.lang.clone(); Ok(vm.string(&l) as u64) };
+        "Lopti/Native;clip(FFFF)V" => |vm, a| {
+            let (l, t) = (f(vm, a).round() as i32, f(vm, a + 1).round() as i32);
+            vm.host.clip = Rect::new(l, t, f(vm, a + 2).round() as i32 - l, f(vm, a + 3).round() as i32 - t);
+            Ok(0)
+        };
+        "Lopti/Native;rect(FFFFFI)V" => rect;
+        "Lopti/Native;line(FFFFFI)V" => |vm, a| {
+            let op = Op::Line { x0: f(vm, a), y0: f(vm, a + 1), x1: f(vm, a + 2), y1: f(vm, a + 3), w: f(vm, a + 4), c: vm.stack[a + 5] };
+            draw(vm, op)
+        };
+        "Lopti/Native;arc(FFFFFFI)V" => |vm, a| {
+            let op = Op::Arc { cx: f(vm, a), cy: f(vm, a + 1), r: f(vm, a + 2), w: f(vm, a + 3), a0: f(vm, a + 4), a1: f(vm, a + 5), c: vm.stack[a + 6] };
+            draw(vm, op)
+        };
+        "Lopti/Native;text(Ljava/lang/String;FFFII)V" => text;
+        "Lopti/Native;textWidth(Ljava/lang/String;FI)F" => |vm, a| {
+            let s = vm.text(vm.stack[a])?;
+            let sz = f(vm, a + 1).round().clamp(1.0, 1000.0) as u16;
+            bits(font::width(STYLES[vm.stack[a + 2] as usize & 3], sz, &s))
+        };
+        "Lopti/Native;wrap(Ljava/lang/String;FIF)[I" => wrap;
+        "Lopti/Native;toast(Ljava/lang/String;)V" => |vm, a| { let s = vm.text(vm.stack[a])?; vm.host.toasts.push(s); Ok(0) };
+        "Lopti/Native;finish()V" => |vm, _| { vm.host.finished = true; Ok(0) };
+        "Lopti/Native;keyboard(Z)V" => |vm, a| { vm.host.keyboard = vm.stack[a] != 0; Ok(0) };
+        "Lopti/Native;resource(I)Ljava/lang/String;" => resource;
+        "Lopti/Native;xml(I)[Ljava/lang/String;" => xml;
+        "Lopti/Native;readFile(Ljava/lang/String;)Ljava/lang/String;" => |vm, a| {
+            let n = file_name(vm, a)?;
+            match std::fs::read_to_string(n) {
+                Ok(s) => Ok(vm.string(&s) as u64),
+                Err(_) => Ok(0),
+            }
+        };
+        "Lopti/Native;writeFile(Ljava/lang/String;Ljava/lang/String;)Z" => |vm, a| {
+            let n = file_name(vm, a)?;
+            let s = vm.text(vm.stack[a + 1])?;
+            let tmp = format!("{n}.tmp");
+            Ok(std::fs::write(&tmp, s).and_then(|_| std::fs::rename(&tmp, &n)).is_ok() as u64)
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn java_doubles() {
+        let j = |v: f64| java_number(format!("{v}"), format!("{v:e}"), v);
+        for (v, s) in [(1.0, "1.0"), (0.1, "0.1"), (1e7, "1.0E7"), (1.5e-5, "1.5E-5"), (-0.0, "-0.0"), (123456.789, "123456.789")] {
+            assert_eq!(j(v), s);
+        }
+    }
+    #[test]
+    fn packed_dimensions() {
+        // 16dp and 1.5sp as aapt encodes them
+        assert_eq!(dimension(0x00001001, 2.0), 32.0);
+        assert_eq!(dimension(0x0000c012, 2.0), 3.0);
+    }
+    #[test]
+    fn substring_search() {
+        let u = |s: &str| s.encode_utf16().collect::<Vec<_>>();
+        assert_eq!(find(&u("abcabc"), &u("bc"), 2), 4);
+        assert_eq!(find(&u("abc"), &u(""), 9), 3);
+        assert_eq!(find(&u("a"), &u("abc"), 0), -1);
+    }
+}

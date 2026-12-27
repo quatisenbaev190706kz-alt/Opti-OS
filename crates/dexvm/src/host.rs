@@ -1,0 +1,135 @@
+//! Runs an activity: feeds the Java side (`opti.Host`) with frames, touches
+//! and keys, and hands what it draws to the window.
+
+use crate::apk::{Resources, Zip};
+use crate::vm::{load, Vm, R};
+use optikit::app::{App, Ctx};
+use optikit::geom::Rect;
+use optikit::proto::ShellMsg;
+use optikit::{Phase, Ui};
+
+const HOST: &str = "Lopti/Host;";
+pub const CORE: &str = "/system/framework/core.dex";
+
+struct AppHost {
+    vm: Vm,
+    activity: String,
+    started: bool,
+}
+
+pub fn open(core: Vec<u8>, apk: Vec<u8>) -> Result<Vm, String> {
+    let zip = Zip::new(apk)?;
+    let mut dex = vec![zip.read("classes.dex")?];
+    for i in 2.. {
+        let n = format!("classes{i}.dex");
+        if !zip.has(&n) {
+            break;
+        }
+        dex.push(zip.read(&n)?);
+    }
+    let mut vm = load(core, dex)?;
+    if zip.has("resources.arsc") {
+        vm.host.res = Resources::parse(&zip.read("resources.arsc")?)?;
+    }
+    vm.host.zip = Some(zip);
+    Ok(vm)
+}
+
+pub fn run(apk: &str, activity: &str) -> Result<(), String> {
+    let rd = |p: &str| std::fs::read(p).map_err(|e| format!("{p}: {e}"));
+    let vm = open(rd(CORE)?, rd(apk)?)?;
+    let mut h = AppHost { vm, activity: activity.into(), started: false };
+    optikit::app::run(&mut h).map_err(|e| e.to_string())
+}
+
+impl AppHost {
+    /// Calls into Java. An exception nobody caught ends the app, as on Android.
+    fn call(&mut self, name: &str, sig: &str, args: &[u32]) -> u64 {
+        let r: R<u64> = self.vm.call_static(HOST, name, sig, args);
+        match r {
+            Ok(v) => v,
+            Err(e) => {
+                let text = self.vm.describe(e);
+                text.lines().for_each(|l| optikit::log!("opti-dex: {l}"));
+                std::process::exit(1);
+            }
+        }
+    }
+
+    fn string(&mut self, s: &str) -> u32 {
+        let r = self.vm.string(s);
+        // Alive until the call that takes it has copied it to the stack.
+        self.vm.roots.push(r);
+        r
+    }
+}
+
+impl App for AppHost {
+    fn frame(&mut self, ui: &mut Ui, cx: &mut Ctx) {
+        let h = &mut self.vm.host;
+        h.dens = ui.dens;
+        h.dark = ui.th.dark;
+        h.lang = if ui.ru { "ru" } else { "en" }.into();
+        let (w, hh) = ((ui.size.0 * ui.dens).round() as i32, (ui.size.1 * ui.dens).round() as i32);
+        if !std::mem::replace(&mut self.started, true) {
+            let a = self.activity.clone();
+            let s = self.string(&a);
+            self.call("launch", "(Ljava/lang/String;II)V", &[s, w as u32, hh as u32]);
+        }
+        let i = ui.input.clone();
+        let action = match i.phase {
+            Phase::None => None,
+            Phase::Down => Some(0),
+            Phase::Up => Some(1),
+            Phase::Move => Some(2),
+            Phase::Cancel => Some(3),
+        };
+        if let Some(a) = action {
+            let (x, y) = (i.pos.0 * ui.dens, i.pos.1 * ui.dens);
+            self.call("touch", "(IFF)V", &[a, x.to_bits(), y.to_bits()]);
+        }
+        if let Some(t) = &i.text {
+            let s = self.string(t);
+            self.call("text", "(Ljava/lang/String;)V", &[s]);
+        }
+        if let Some(k) = i.key {
+            self.call("key", "(I)V", &[k.code()]);
+        }
+        self.vm.roots.clear();
+        self.vm.host.cmds.clear();
+        self.vm.host.clip = Rect::new(0, 0, w, hh);
+        // Runs due messages, lays out, draws; answers when to come back.
+        let next = self.call("frame", "(II)I", &[w as u32, hh as u32]) as i32;
+        if next >= 0 {
+            ui.animate(next as u64);
+        }
+        ui.cmds.append(&mut self.vm.host.cmds);
+        ui.wants_keyboard = self.vm.host.keyboard;
+        for t in self.vm.host.toasts.drain(..) {
+            cx.toast(&t);
+        }
+        if std::mem::take(&mut self.vm.host.finished) {
+            cx.send(optikit::proto::AppMsg::Finish {});
+        }
+    }
+
+    fn back(&mut self, _cx: &mut Ctx) -> bool {
+        if self.started {
+            self.call("back", "()V", &[]);
+        }
+        true
+    }
+
+    fn message(&mut self, m: &ShellMsg, _cx: &mut Ctx) {
+        if let (ShellMsg::Visible { on: true }, true) = (m, self.started) {
+            self.call("resume", "()V", &[]);
+        }
+    }
+
+    fn pause(&mut self) {
+        if self.started {
+            self.call("pause", "()V", &[]);
+        }
+        self.vm.collect();
+    }
+}
