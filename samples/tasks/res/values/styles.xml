@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Label">
+        <item name="android:textColor">#FF1F7A5C</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="Caption" parent="Label">
+        <item name="android:textSize">15sp</item>
+        <item name="android:layout_marginTop">20dp</item>
+    </style>
+</resources>

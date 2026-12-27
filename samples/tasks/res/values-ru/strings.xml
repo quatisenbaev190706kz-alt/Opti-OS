@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Дела</string>
+    <string name="add">Добавить</string>
+    <string name="what">Что нужно сделать?</string>
+    <string name="empty">Дел пока нет.\nЗапишите первое в поле выше.</string>
+    <string name="left">Осталось %1$d из %2$d</string>
+    <string name="task">Дело</string>
+    <string name="priority">Приоритет</string>
+    <string name="low">Низкий</string>
+    <string name="normal">Обычный</string>
+    <string name="high">Высокий</string>
+    <string name="progress">Готово: %1$d%%</string>
+    <string name="starred">Важное</string>
+    <string name="save">Сохранить</string>
+    <string name="delete">Удалить</string>
+    <string name="delete_ask">Удалить это дело?</string>
+    <string name="saved">Сохранено</string>
+</resources>

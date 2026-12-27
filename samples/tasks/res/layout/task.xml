@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:fillViewport="true">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="16dp">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/task"
+            android:textSize="30sp" android:textStyle="bold" android:textColor="#FF1B1F20" />
+        <EditText android:id="@+id/text" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:inputType="textMultiLine" android:minLines="2" android:gravity="top" android:layout_marginTop="8dp" />
+        <TextView style="@style/Caption" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/priority" />
+        <RadioGroup android:id="@+id/priority" android:layout_width="match_parent" android:layout_height="wrap_content">
+            <RadioButton android:id="@+id/low" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/low" />
+            <RadioButton android:id="@+id/normal" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/normal" />
+            <RadioButton android:id="@+id/high" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/high" />
+        </RadioGroup>
+        <TextView android:id="@+id/percent" style="@style/Caption" android:layout_width="match_parent" android:layout_height="wrap_content" />
+        <SeekBar android:id="@+id/progress" android:layout_width="match_parent" android:layout_height="wrap_content" />
+        <Switch android:id="@+id/starred" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="12dp" android:text="@string/starred" android:textSize="16sp" />
+        <Space android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
+            <Button android:id="@+id/delete" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/delete" />
+            <Button android:id="@+id/save" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/save" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

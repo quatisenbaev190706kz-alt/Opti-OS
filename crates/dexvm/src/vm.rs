@@ -14,6 +14,8 @@ pub type R<T> = Result<T, Ref>;
 pub type ClassId = u32;
 pub type MethodId = u32;
 
+/// public or protected
+const ACC_VISIBLE: u32 = 0x5;
 pub const ACC_STATIC: u32 = 0x8;
 pub const ACC_NATIVE: u32 = 0x100;
 pub const ACC_INTERFACE: u32 = 0x200;
@@ -73,7 +75,6 @@ enum State {
 
 pub struct Class {
     pub name: Rc<str>,
-    pub flags: u32,
     pub superclass: Option<ClassId>,
     /// every class and interface this one can be cast to
     pub supers: HashSet<ClassId>,
@@ -252,12 +253,12 @@ impl Vm {
         if let Some(e) = desc.strip_prefix('[') {
             let elem = self.class(e)?;
             let object = self.class("Ljava/lang/Object;")?;
-            let id = self.add_class(desc.into(), 0, Some(object), vec![]);
+            let id = self.add_class(desc.into(), Some(object), vec![]);
             self.classes[id as usize].elem = Some(elem);
             return Ok(id);
         }
         if desc.len() == 1 {
-            return Ok(self.add_class(desc.into(), 0, None, vec![]));
+            return Ok(self.add_class(desc.into(), None, vec![]));
         }
         // The framework comes first, as on Android: an app cannot replace
         // system classes.
@@ -269,7 +270,7 @@ impl Vm {
         Err(self.throw("Ljava/lang/NoClassDefFoundError;", &pretty(desc)))
     }
 
-    fn add_class(&mut self, name: Rc<str>, flags: u32, superclass: Option<ClassId>, interfaces: Vec<ClassId>) -> ClassId {
+    fn add_class(&mut self, name: Rc<str>, superclass: Option<ClassId>, interfaces: Vec<ClassId>) -> ClassId {
         let id = self.classes.len() as ClassId;
         let mut supers = HashSet::from([id]);
         for s in superclass.iter().chain(&interfaces) {
@@ -278,7 +279,6 @@ impl Vm {
         let sup = superclass.map(|s| &self.classes[s as usize]);
         let c = Class {
             name: name.clone(),
-            flags,
             superclass,
             supers,
             interfaces,
@@ -316,7 +316,7 @@ impl Vm {
             let n = ty(self, *i);
             ifs.push(self.class(&n)?);
         }
-        let id = self.add_class(desc.into(), raw.flags, sup, ifs.clone());
+        let id = self.add_class(desc.into(), sup, ifs.clone());
         let field = |vm: &Vm, idx: u32, slot: usize| {
             let (_, t, n) = vm.dexes[d].dex.fields[idx as usize];
             Field { name: vm.dexes[d].dex.string(n).into(), ty: ty(vm, t as u32), slot, class: id }
@@ -350,11 +350,9 @@ impl Vm {
             let (_, p, n) = self.dexes[d].dex.methods[m.idx as usize];
             let name: Rc<str> = self.dexes[d].dex.string(n).into();
             let sig = self.dexes[d].dex.protos[p as usize].clone();
-            let native = if m.flags & ACC_NATIVE != 0 {
-                self.natives.get(format!("{desc}{name}{sig}").as_str()).copied()
-            } else {
-                None
-            };
+            // Only the framework has native methods. Constructors cannot be
+            // declared native, so the table wins over their (empty) code.
+            let native = if d == 0 { self.natives.get(format!("{desc}{name}{sig}").as_str()).copied() } else { None };
             let mid = self.methods.len() as MethodId;
             self.methods.push(Method {
                 class: id,
@@ -362,15 +360,17 @@ impl Vm {
                 name: name.clone(),
                 sig: sig.clone(),
                 flags: m.flags,
-                code: m.code.map(Rc::new),
+                code: m.code.filter(|_| native.is_none()).map(Rc::new),
                 native,
                 dex: d,
             });
-            let c = &mut self.classes[id as usize];
             let key = (name, sig);
-            c.methods.insert(key.clone(), mid);
+            self.classes[id as usize].methods.insert(key.clone(), mid);
             if i >= virt && raw.flags & ACC_INTERFACE == 0 {
-                Self::put_virtual(c, key, mid);
+                if self.hidden(id, &key) {
+                    self.classes[id as usize].vindex.remove(&key);
+                }
+                Self::put_virtual(&mut self.classes[id as usize], key, mid);
             }
         }
         // Default methods of interfaces, unless a class provides its own.
@@ -396,6 +396,16 @@ impl Vm {
         }
         self.classes[id as usize].state = State::Linked;
         Ok(id)
+    }
+
+    /// A package-private method of another package has this name: the new
+    /// method is unrelated to it and gets a slot of its own.
+    fn hidden(&self, c: ClassId, key: &(Rc<str>, Rc<str>)) -> bool {
+        let c = &self.classes[c as usize];
+        let Some(&i) = c.vindex.get(key) else { return false };
+        let old = &self.methods[c.vtable[i as usize] as usize];
+        let package = |n: &str| n[..n.rfind('/').unwrap_or(0)].to_string();
+        old.flags & ACC_VISIBLE == 0 && package(&self.classes[old.class as usize].name) != package(&c.name)
     }
 
     fn put_virtual(c: &mut Class, key: (Rc<str>, Rc<str>), m: MethodId) {
@@ -619,9 +629,10 @@ impl Vm {
         self.classes[c as usize].mirror
     }
 
+    /// Field of the topmost class that has one of this name.
     pub fn get_field(&self, o: Ref, name: &str) -> u64 {
         let obj = &self.objs[o as usize];
-        let f = self.classes[obj.class as usize].instance.iter().rfind(|f| *f.name == *name);
+        let f = self.classes[obj.class as usize].instance.iter().find(|f| *f.name == *name);
         match (&obj.body, f) {
             (Body::Fields(v), Some(f)) => v[f.slot],
             _ => 0,
@@ -630,7 +641,7 @@ impl Vm {
 
     pub fn set_field(&mut self, o: Ref, name: &str, v: u64) {
         let class = self.objs[o as usize].class as usize;
-        let slot = self.classes[class].instance.iter().rfind(|f| *f.name == *name).map(|f| f.slot);
+        let slot = self.classes[class].instance.iter().find(|f| *f.name == *name).map(|f| f.slot);
         if let (Body::Fields(b), Some(s)) = (&mut self.objs[o as usize].body, slot) {
             b[s] = v;
         }

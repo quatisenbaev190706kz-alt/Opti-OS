@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">2048</string>
+    <string name="score">SCORE</string>
+    <string name="best">BEST</string>
+    <string name="new_game">New game</string>
+    <string name="undo">Undo</string>
+    <string name="hint">Swipe to join equal tiles</string>
+    <string name="over">No moves left</string>
+    <string name="over_text">Your score: %1$d. Play again?</string>
+    <string name="won">2048!</string>
+    <string name="won_text">You did it. Keep going?</string>
+    <string name="yes">Yes</string>
+    <string name="no">No</string>
+</resources>

@@ -125,8 +125,6 @@ impl Value {
 #[derive(Debug)]
 pub struct Attr {
     pub name: String,
-    /// framework resource id of the attribute, 0 if it has none
-    pub id: u32,
     pub value: Value,
 }
 
@@ -148,7 +146,7 @@ pub fn parse_xml(b: &[u8]) -> Res<Element> {
         return Err("not a binary XML file".into());
     }
     let mut o = u16_at(b, 2)? as usize;
-    let (mut pool, mut ids) = (Vec::new(), Vec::new());
+    let mut pool = Vec::new();
     let mut open: Vec<Element> = Vec::new();
     while o + 8 <= b.len() {
         let (typ, head, size) = (u16_at(b, o)?, u16_at(b, o + 2)? as usize, u32_at(b, o + 4)? as usize);
@@ -158,7 +156,6 @@ pub fn parse_xml(b: &[u8]) -> Res<Element> {
         let name = |o: usize| -> Res<String> { Ok(pool.get(u32_at(b, o)? as usize).cloned().unwrap_or_default()) };
         match typ {
             1 => pool = string_pool(b, o)?,
-            0x180 => ids = (0..(size - 8) / 4).map(|i| u32_at(b, o + 8 + 4 * i)).collect::<Res<_>>()?,
             0x102 => {
                 let e = o + head;
                 let start = e + u16_at(b, e + 8)? as usize;
@@ -168,7 +165,6 @@ pub fn parse_xml(b: &[u8]) -> Res<Element> {
                     let a = start + i * step;
                     attrs.push(Attr {
                         name: name(a + 4)?,
-                        id: ids.get(u32_at(b, a + 4)? as usize).copied().unwrap_or(0),
                         value: Value::read(b, a + 12, &pool)?,
                     });
                 }
@@ -281,6 +277,8 @@ pub struct Manifest {
     pub package: String,
     pub label: String,
     pub activity: String,
+    /// class of the Application object, if the app has its own
+    pub application: Option<String>,
 }
 
 pub fn manifest(z: &Zip, lang: &str) -> Res<Manifest> {
@@ -304,12 +302,13 @@ pub fn manifest(z: &Zip, lang: &str) -> Res<Manifest> {
                 })
         })
         .ok_or("the app has no launcher activity")?;
-    let mut activity = text(main.attr("name")).ok_or("activity without a name")?;
-    if activity.starts_with('.') {
-        activity = format!("{package}{activity}");
-    } else if !activity.contains('.') {
-        activity = format!("{package}.{activity}");
-    }
+    let class = |n: String| match n.find('.') {
+        Some(0) => format!("{package}{n}"),
+        Some(_) => n,
+        None => format!("{package}.{n}"),
+    };
+    let activity = class(text(main.attr("name")).ok_or("activity without a name")?);
+    let application = text(app.attr("name")).map(class);
     let label = text(main.attr("label")).or_else(|| text(app.attr("label"))).unwrap_or_else(|| package.clone());
-    Ok(Manifest { package, label, activity })
+    Ok(Manifest { package, label, activity, application })
 }

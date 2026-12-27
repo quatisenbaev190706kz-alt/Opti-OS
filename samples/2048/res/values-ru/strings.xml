@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">2048</string>
+    <string name="score">СЧЁТ</string>
+    <string name="best">РЕКОРД</string>
+    <string name="new_game">Новая игра</string>
+    <string name="undo">Отменить</string>
+    <string name="hint">Смахивайте, чтобы сложить одинаковые плитки</string>
+    <string name="over">Ходов больше нет</string>
+    <string name="over_text">Ваш счёт: %1$d. Сыграть ещё?</string>
+    <string name="won">2048!</string>
+    <string name="won_text">Получилось. Продолжить?</string>
+    <string name="yes">Да</string>
+    <string name="no">Нет</string>
+</resources>

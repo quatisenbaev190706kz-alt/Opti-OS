@@ -24,6 +24,8 @@ pub enum Op {
     Arc { cx: f32, cy: f32, r: f32, w: f32, a0: f32, a1: f32, c: u32 },
     Icon { icon: Icon, x: i32, y: i32, sz: u16, c: u32 },
     Image { img: Rc<Image>, x: i32, y: i32 },
+    /// A shape given by its 8-bit coverage.
+    Mask { r: Rect, cov: Rc<[u8]>, c: u32 },
     /// A client's window. Its content changes are reported separately, so two
     /// commands are equal when they show the same window at the same place.
     Surface { shm: Rc<Shm>, x: i32, y: i32 },
@@ -48,6 +50,7 @@ impl PartialEq for Op {
             (Icon { icon, x, y, sz, c }, Icon { icon: a, x: b, y: d, sz: e, c: g }) => {
                 (icon, x, y, sz, c) == (a, b, d, e, g)
             }
+            (Mask { r, cov, c }, Mask { r: a, cov: b, c: d }) => r == a && c == d && cov == b,
             (Image { img, x, y }, Image { img: a, x: b, y: d }) => Rc::ptr_eq(img, a) && x == b && y == d,
             (Surface { shm, x, y }, Surface { shm: a, x: b, y: d }) => Rc::ptr_eq(shm, a) && x == b && y == d,
             _ => false,
@@ -72,6 +75,7 @@ impl Cmd {
             Op::Line { x0, y0, x1, y1, w, .. } => line_bounds(*x0, *y0, *x1, *y1, *w),
             Op::Arc { cx, cy, r, w, .. } => line_bounds(*cx, *cy, *cx, *cy, 2.0 * r + w),
             Op::Icon { x, y, sz, .. } => Rect::new(*x, *y, *sz as i32, *sz as i32),
+            Op::Mask { r, .. } => *r,
             Op::Image { img, x, y } => Rect::new(*x, *y, img.w, img.h),
             Op::Surface { shm, x, y } => Rect::new(*x, *y, shm.w, shm.h),
         };
@@ -103,6 +107,7 @@ impl Cmd {
             }
             Op::Line { x0, y0, x1, y1, w, c: col } => c.line(*x0, *y0, *x1, *y1, *w, *col),
             Op::Arc { cx, cy, r, w, a0, a1, c: col } => c.arc(*cx, *cy, *r, *w, *a0, *a1, *col),
+            Op::Mask { r, cov, c: col } => c.mask(r.x, r.y, r.w, r.h, cov, *col),
             Op::Icon { icon, x, y, sz, c: col } => {
                 c.mask(*x, *y, *sz as i32, *sz as i32, &icons::mask(*icon, *sz), *col)
             }

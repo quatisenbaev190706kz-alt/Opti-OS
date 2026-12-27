@@ -4,6 +4,7 @@
 use crate::apk::{parse_xml, Element, Resources, Value, Zip};
 use crate::vm::{pretty, Body, Ref, Vm, R};
 use optikit::geom::Rect;
+use optikit::raster::Outline;
 use optikit::scene::{Cmd, Op};
 use optikit::{font, Font};
 use std::collections::HashMap;
@@ -23,6 +24,10 @@ pub struct Host {
     pub keyboard: bool,
     pub zip: Option<Zip>,
     pub res: Resources,
+    pub package: String,
+    pub application: Option<String>,
+    /// What the app logs goes to standard output, not to the kernel log.
+    pub console: bool,
 }
 
 const STYLES: [Font; 4] = [Font::Regular, Font::Bold, Font::Light, Font::Mono];
@@ -56,6 +61,32 @@ fn java_number(plain: String, sci: String, v: f64) -> String {
         let (m, e) = sci.split_once('e').unwrap();
         format!("{}E{e}", dot(m.into()))
     }
+}
+
+/// Rounds half up on the shortest decimal form, as java.util.Formatter does.
+fn fixed(v: f64, digits: usize) -> String {
+    let s = java_number(format!("{v}"), String::new(), if v.is_finite() { 1.0 } else { v });
+    let (int, frac) = match s.split_once('.') {
+        Some(p) if v.is_finite() => p,
+        _ => return s,
+    };
+    if frac.len() <= digits {
+        return if digits == 0 { int.into() } else { format!("{int}.{frac:0<digits$}") };
+    }
+    let mut d: Vec<u8> = [int.trim_start_matches('-'), &frac[..digits]].concat().into_bytes();
+    if frac.as_bytes()[digits] >= b'5' {
+        let mut i = d.len();
+        while i > 0 && d[i - 1] == b'9' {
+            d[i - 1] = b'0';
+            i -= 1;
+        }
+        if i > 0 { d[i - 1] += 1 } else { d.insert(0, b'1') }
+    }
+    if digits > 0 {
+        d.insert(d.len() - digits, b'.');
+    }
+    let sign = if int.starts_with('-') { "-" } else { "" };
+    sign.to_string() + &String::from_utf8(d).unwrap()
 }
 
 fn builder<'a>(vm: &'a mut Vm, i: usize) -> &'a mut Vec<u16> {
@@ -104,7 +135,7 @@ fn find(h: &[u16], n: &[u16], from: i32) -> i32 {
 
 fn parsed<T: std::str::FromStr>(vm: &mut Vm, a: usize) -> R<T> {
     let s = vm.text(vm.stack[a])?;
-    s.trim().parse().map_err(|_| vm.throw("Ljava/lang/NumberFormatException;", &format!("For input string: \"{s}\"")))
+    s.parse().map_err(|_| vm.throw("Ljava/lang/NumberFormatException;", &format!("For input string: \"{s}\"")))
 }
 
 fn arraycopy(vm: &mut Vm, a: usize) -> R<u64> {
@@ -287,6 +318,64 @@ fn text(vm: &mut Vm, a: usize) -> R<u64> {
     draw(vm, Op::Text { x, y, w, f: ft, sz, c, s: s.into() })
 }
 
+/// Fills closed outlines: float[] of x, y pairs, int[] of points per outline.
+fn fill(vm: &mut Vm, a: usize) -> R<u64> {
+    let ints = |vm: &Vm, i: usize| match &vm.objs[vm.stack[a + i] as usize].body {
+        Body::Ints(v) => v.clone(),
+        _ => vec![],
+    };
+    let p: Vec<(f32, f32)> = ints(vm, 0).chunks_exact(2).map(|c| (f32::from_bits(c[0]), f32::from_bits(c[1]))).collect();
+    if p.is_empty() || p.iter().any(|p| !p.0.is_finite() || !p.1.is_finite()) {
+        return Ok(0);
+    }
+    let ext = |f: fn(&(f32, f32)) -> f32| p.iter().map(f).fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
+    let ((l, r), (t, b)) = (ext(|p| p.0), ext(|p| p.1));
+    let (l, t) = (l.floor() as i32, t.floor() as i32);
+    let r = Rect::new(l, t, r.ceil() as i32 - l, b.ceil() as i32 - t).intersect(&vm.host.clip);
+    if r.is_empty() {
+        return Ok(0);
+    }
+    let mut o = Outline::new(r.w as usize, r.h as usize);
+    let at = |p: (f32, f32)| (p.0 - r.x as f32, p.1 - r.y as f32);
+    let mut from = 0;
+    for n in ints(vm, 1) {
+        let part = &p[from.min(p.len())..(from + n as usize).min(p.len())];
+        from += n as usize;
+        for i in 0..part.len() {
+            o.line(at(part[i]), at(part[(i + 1) % part.len()]));
+        }
+    }
+    let c = vm.stack[a + 2];
+    draw(vm, Op::Mask { r, cov: o.coverage().into(), c })
+}
+
+/// new T(context, attributes) or new T(context).
+fn create(vm: &mut Vm, a: usize) -> R<u64> {
+    if vm.stack[a] == 0 {
+        return Err(vm.throw("Ljava/lang/NullPointerException;", "class"));
+    }
+    let Body::Class(c) = vm.objs[vm.stack[a] as usize].body else { unreachable!() };
+    let args = [vm.stack[a + 1], vm.stack[a + 2]];
+    vm.init_class(c)?;
+    for (sig, n) in [("(Landroid/content/Context;Landroid/util/AttributeSet;)V", 2), ("(Landroid/content/Context;)V", 1)] {
+        let Some(m) = vm.find(c, "<init>", sig).filter(|m| vm.methods[*m as usize].class == c) else { continue };
+        let o = vm.new_object(c);
+        vm.roots.push(o);
+        let r = vm.call(m, &[&[o], &args[..n]].concat());
+        vm.roots.pop();
+        return r.map(|_| o as u64);
+    }
+    let n = pretty(&vm.classes[c as usize].name.clone());
+    Err(vm.throw("Ljava/lang/NoSuchMethodError;", &format!("{n}.<init>(Context, AttributeSet)")))
+}
+
+/// E.values()
+fn enum_values(vm: &mut Vm, a: usize) -> R<u64> {
+    let Body::Class(c) = vm.objs[vm.stack[a] as usize].body else { unreachable!() };
+    let n = vm.classes[c as usize].name.clone();
+    vm.call_static(&n, "values", &format!("()[{n}"), &[])
+}
+
 fn wrap(vm: &mut Vm, a: usize) -> R<u64> {
     let s = vm.text(vm.stack[a])?;
     let (sz, ft) = (f(vm, a + 1).round().clamp(1.0, 1000.0) as u16, STYLES[vm.stack[a + 2] as usize & 3]);
@@ -329,6 +418,21 @@ pub fn table() -> HashMap<&'static str, NativeFn> {
             let Body::Class(c) = vm.objs[vm.stack[a] as usize].body else { unreachable!() };
             let o = vm.stack[a + 1];
             Ok((o != 0 && vm.assignable(vm.objs[o as usize].class, c)) as u64)
+        };
+        "Ljava/lang/Class;newArray(I)Ljava/lang/Object;" => |vm, a| {
+            let Body::Class(c) = vm.objs[vm.stack[a] as usize].body else { unreachable!() };
+            let n = format!("[{}", vm.classes[c as usize].name);
+            let c = vm.class(&n)?;
+            Ok(vm.new_array(c, vm.stack[a + 1] as i32)? as u64)
+        };
+        "Ljava/lang/Class;getComponentType()Ljava/lang/Class;" => |vm, a| {
+            let Body::Class(c) = vm.objs[vm.stack[a] as usize].body else { unreachable!() };
+            Ok(vm.classes[c as usize].elem.map_or(0, |e| vm.mirror(e)) as u64)
+        };
+        "Ljava/lang/Class;primitive(Ljava/lang/String;)Ljava/lang/Class;" => |vm, a| {
+            let n = vm.text(vm.stack[a])?;
+            let c = vm.class(&n)?;
+            Ok(vm.mirror(c) as u64)
         };
         "Ljava/lang/Class;arrayOf(I)[Ljava/lang/Object;" => |vm, a| {
             // For an array class: a new array of the same type.
@@ -465,11 +569,21 @@ pub fn table() -> HashMap<&'static str, NativeFn> {
 
         "Ljava/lang/Integer;parseInt(Ljava/lang/String;)I" => |vm, a| int(parsed(vm, a)?);
         "Ljava/lang/Long;parseLong(Ljava/lang/String;)J" => |vm, a| Ok(parsed::<i64>(vm, a)? as u64);
-        "Ljava/lang/Double;parseDouble(Ljava/lang/String;)D" => |vm, a| Ok(parsed::<f64>(vm, a)?.to_bits());
+        "Ljava/lang/Double;parseDouble(Ljava/lang/String;)D" => |vm, a| {
+            let s = vm.text(vm.stack[a])?;
+            // Java also takes "1.5f"; Rust also takes "inf".
+            let t = s.trim();
+            let t = if t.len() > 1 { t.strip_suffix(['f', 'F', 'd', 'D']).unwrap_or(t) } else { t };
+            let word = t.trim_start_matches(['+', '-']).starts_with(|c: char| c.is_alphabetic());
+            match t.parse::<f64>() {
+                Ok(v) if !word || t.ends_with("Infinity") || t.ends_with("NaN") => Ok(v.to_bits()),
+                _ => Err(vm.throw("Ljava/lang/NumberFormatException;", &format!("For input string: \"{s}\""))),
+            }
+        };
         "Ljava/lang/Double;toString(D)Ljava/lang/String;" => |vm, a| { let v = d(vm, a); let s = java_number(format!("{v}"), format!("{v:e}"), v); Ok(vm.string(&s) as u64) };
         "Ljava/lang/Double;doubleToRawLongBits(D)J" => |vm, a| Ok(wide(vm, a));
         "Ljava/lang/Double;longBitsToDouble(J)D" => |vm, a| Ok(wide(vm, a));
-        "Ljava/lang/Double;fixed(DI)Ljava/lang/String;" => |vm, a| { let s = format!("{:.*}", vm.stack[a + 2] as usize & 63, d(vm, a)); Ok(vm.string(&s) as u64) };
+        "Ljava/lang/Double;fixed(DI)Ljava/lang/String;" => |vm, a| { let s = fixed(d(vm, a), vm.stack[a + 2] as usize & 63); Ok(vm.string(&s) as u64) };
         "Ljava/lang/Float;toString(F)Ljava/lang/String;" => |vm, a| { let v = f(vm, a); let s = java_number(format!("{v}"), format!("{v:e}"), v as f64); Ok(vm.string(&s) as u64) };
         "Ljava/lang/Float;floatToRawIntBits(F)I" => |vm, a| Ok(vm.stack[a] as u64);
         "Ljava/lang/Float;intBitsToFloat(I)F" => |vm, a| Ok(vm.stack[a] as u64);
@@ -493,7 +607,25 @@ pub fn table() -> HashMap<&'static str, NativeFn> {
         "Ljava/lang/Math;ceil(D)D" => |vm, a| Ok(d(vm, a).ceil().to_bits());
         "Ljava/lang/Math;rint(D)D" => |vm, a| Ok(d(vm, a).round_ties_even().to_bits());
 
-        "Lopti/Native;log(Ljava/lang/String;)V" => |vm, a| { let s = vm.text(vm.stack[a])?; optikit::log!("app: {s}"); Ok(0) };
+        "Lopti/Native;log(Ljava/lang/String;)V" => |vm, a| { 
+            let s = vm.text(vm.stack[a])?;
+            for l in s.lines() {
+                if vm.host.console { println!("{l}") } else { optikit::log!("app: {l}") }
+            }
+            Ok(0)
+        };
+        "Lopti/Native;sleep(J)V" => |vm, a| { std::thread::sleep(std::time::Duration::from_millis(wide(vm, a).min(60_000))); Ok(0) };
+        "Lopti/Native;enumValues(Ljava/lang/Class;)[Ljava/lang/Object;" => enum_values;
+        "Lopti/Native;create(Ljava/lang/Class;Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;" => create;
+        "Lopti/Native;click(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/Object;)V" => |vm, a| {
+            let n = vm.text(vm.stack[a + 1])?;
+            vm.call_virtual(vm.stack[a], &n, "(Landroid/view/View;)V", &[vm.stack[a + 2]])
+        };
+        "Lopti/Native;packageName()Ljava/lang/String;" => |vm, _| { let p = vm.host.package.clone(); Ok(vm.string(&p) as u64) };
+        "Lopti/Native;application()Ljava/lang/String;" => |vm, _| match vm.host.application.clone() {
+            Some(p) => Ok(vm.string(&p) as u64),
+            None => Ok(0),
+        };
         "Lopti/Native;density()F" => |vm, _| bits(vm.host.dens);
         "Lopti/Native;dark()Z" => |vm, _| Ok(vm.host.dark as u64);
         "Lopti/Native;language()Ljava/lang/String;" => |vm, _| { let l = vm.host.lang.clone(); Ok(vm.string(&l) as u64) };
@@ -511,6 +643,7 @@ pub fn table() -> HashMap<&'static str, NativeFn> {
             let op = Op::Arc { cx: f(vm, a), cy: f(vm, a + 1), r: f(vm, a + 2), w: f(vm, a + 3), a0: f(vm, a + 4), a1: f(vm, a + 5), c: vm.stack[a + 6] };
             draw(vm, op)
         };
+        "Lopti/Native;fill([F[II)V" => fill;
         "Lopti/Native;text(Ljava/lang/String;FFFII)V" => text;
         "Lopti/Native;textWidth(Ljava/lang/String;FI)F" => |vm, a| {
             let s = vm.text(vm.stack[a])?;
@@ -547,6 +680,12 @@ mod tests {
         let j = |v: f64| java_number(format!("{v}"), format!("{v:e}"), v);
         for (v, s) in [(1.0, "1.0"), (0.1, "0.1"), (1e7, "1.0E7"), (1.5e-5, "1.5E-5"), (-0.0, "-0.0"), (123456.789, "123456.789")] {
             assert_eq!(j(v), s);
+        }
+    }
+    #[test]
+    fn fixed_rounds_half_up() {
+        for (v, n, s) in [(9876543.215, 2, "9876543.22"), (0.5, 0, "1"), (-9.999, 2, "-10.00"), (2.0, 3, "2.000"), (0.1, 0, "0"), (99.95, 1, "100.0")] {
+            assert_eq!(fixed(v, n), s);
         }
     }
     #[test]

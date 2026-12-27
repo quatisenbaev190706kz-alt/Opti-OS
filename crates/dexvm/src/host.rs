@@ -1,7 +1,7 @@
 //! Runs an activity: feeds the Java side (`opti.Host`) with frames, touches
 //! and keys, and hands what it draws to the window.
 
-use crate::apk::{Resources, Zip};
+use crate::apk::{manifest, Resources, Zip};
 use crate::vm::{load, Vm, R};
 use optikit::app::{App, Ctx};
 use optikit::geom::Rect;
@@ -31,6 +31,9 @@ pub fn open(core: Vec<u8>, apk: Vec<u8>) -> Result<Vm, String> {
     if zip.has("resources.arsc") {
         vm.host.res = Resources::parse(&zip.read("resources.arsc")?)?;
     }
+    let m = manifest(&zip, "ru")?;
+    vm.host.package = m.package;
+    vm.host.application = m.application;
     vm.host.zip = Some(zip);
     Ok(vm)
 }

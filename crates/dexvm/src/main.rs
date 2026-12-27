@@ -1,5 +1,7 @@
 //! `opti-dex inspect` reads an APK from stdin and prints its package, label
 //! and launcher activity. `opti-dex run <apk> <activity>` runs it.
+//! `opti-dex exec <framework.dex> <app.dex> <class>` calls the class's static
+//! `test()` and prints what it logs; tools/test-framework.sh uses it.
 
 mod apk;
 mod dex;
@@ -22,6 +24,17 @@ fn inspect() -> Result<(), String> {
     Ok(())
 }
 
+fn exec(core: &str, app: &str, class: &str) -> Result<(), String> {
+    let rd = |p: &str| std::fs::read(p).map_err(|e| format!("{p}: {e}"));
+    let mut vm = vm::load(rd(core)?, vec![rd(app)?])?;
+    vm.host.console = true;
+    vm.host.lang = "en".into();
+    vm.host.dens = 2.0;
+    let r = vm.call_static(&format!("L{class};"), "test", "()V", &[]);
+    eprintln!("{} collections", vm.collections);
+    r.map(|_| ()).map_err(|e| vm.describe(e))
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let r = match a.iter().map(String::as_str).collect::<Vec<_>>()[..] {
@@ -31,8 +44,9 @@ fn main() {
             }
             Ok(())
         }
+        ["exec", core, app, class] => exec(core, app, class),
         ["run", apk, activity] => host::run(apk, activity),
-        _ => Err("usage: opti-dex inspect | run <apk> <activity>".into()),
+        _ => Err("usage: opti-dex inspect | run <apk> <activity> | exec <core> <dex> <class>".into()),
     };
     if let Err(e) = r {
         for l in e.lines() {

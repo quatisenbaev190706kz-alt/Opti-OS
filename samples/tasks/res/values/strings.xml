@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tasks</string>
+    <string name="add">Add</string>
+    <string name="what">What is to be done?</string>
+    <string name="empty">Nothing to do yet.\nWrite the first task above.</string>
+    <string name="left">%1$d of %2$d left</string>
+    <string name="task">Task</string>
+    <string name="priority">Priority</string>
+    <string name="low">Low</string>
+    <string name="normal">Normal</string>
+    <string name="high">High</string>
+    <string name="progress">Done: %1$d%%</string>
+    <string name="starred">Important</string>
+    <string name="save">Save</string>
+    <string name="delete">Delete</string>
+    <string name="delete_ask">Delete this task?</string>
+    <string name="saved">Saved</string>
+</resources>

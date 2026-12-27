@@ -407,7 +407,18 @@ impl Vm {
                     }
                     pc += 2
                 }
-                0x4d => aput!(Refs, u32),
+                0x4d => {
+                    let (a, v) = (r!(ins!(1) & 255), r!(hi));
+                    if v != 0 {
+                        let (arr, val) = (self.objs[a as usize].class, self.objs[v as usize].class);
+                        let elem = self.classes[arr as usize].elem;
+                        if a != 0 && elem.is_some_and(|e| e != val && !self.assignable(val, e)) {
+                            let n = pretty(&self.classes[val as usize].name.clone());
+                            fail!("Ljava/lang/ArrayStoreException;", &n);
+                        }
+                    }
+                    aput!(Refs, u32)
+                }
                 0x4e | 0x4f => aput!(Bytes, i8),
                 0x50 => aput!(Chars, u16),
                 0x51 => aput!(Shorts, i16),
