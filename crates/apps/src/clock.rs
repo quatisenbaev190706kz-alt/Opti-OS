@@ -93,7 +93,8 @@ impl Clock {
         let now = sys::now_ms();
         let t = self.watch_acc + self.watch_from.map_or(0, |f| now - f);
         let th = ui.th;
-        let s = format!("{:02}:{:02},{:02}", t / 60000, t / 1000 % 60, t / 10 % 100);
+        let p = if ui.ru { ',' } else { '.' };
+        let s = format!("{:02}:{:02}{p}{:02}", t / 60000, t / 1000 % 60, t / 10 % 100);
         let c = if self.watch_from.is_some() { th.mark } else { th.ink };
         // Fixed left edge: centring would make changing digits jitter.
         let w = ui.width(Font::Light, 64.0, "00:00,00");
@@ -120,7 +121,7 @@ impl Clock {
             let r = R::new(area.x + 28.0, area.y + 196.0 + row * 40.0, area.w - 56.0, 40.0);
             let d = l - if i > 0 { self.laps[i - 1] } else { 0 };
             ui.label(r, 0.0, Font::Regular, 15.0, th.dim, &format!("{} {}", ui.t("Круг", "Lap"), i + 1));
-            let s = format!("{:02}:{:02},{:02}", d / 60000, d / 1000 % 60, d / 10 % 100);
+            let s = format!("{:02}:{:02}{p}{:02}", d / 60000, d / 1000 % 60, d / 10 % 100);
             ui.label(r, 1.0, Font::Mono, 16.0, th.ink, &s);
         }
         if run {

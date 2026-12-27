@@ -807,7 +807,10 @@ impl Shell {
         self.notices.retain(|m| !(m.app == n.app && m.id == n.id));
         self.notices.insert(0, n.clone());
         self.notices.truncate(30);
-        self.heads = Some((n, sys::now_ms() + 5000));
+        // The lock screen lists notifications itself.
+        if !self.locked {
+            self.heads = Some((n, sys::now_ms() + 5000));
+        }
         self.dirty = true;
     }
 

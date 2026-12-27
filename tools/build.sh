@@ -18,11 +18,7 @@ rm out/initramfs.cpio
 
 # User data: created once, then kept between runs.
 if [ ! -f out/data.img ] || [ "${1:-}" = --wipe ]; then
-  rm -rf out/data out/data.img
-  mkdir -p out/data/media/Download out/data/media/Notes
-  cp assets/welcome.txt "out/data/media/Notes/welcome.txt"
-  for a in out/*.apk; do [ -f "$a" ] && cp "$a" out/data/media/Download/; done
-  truncate -s 2G out/data.img
-  mkfs.ext4 -q -d out/data -E root_owner=0:0 -L data out/data.img
+  rm -f out/data.img
+  tools/mkdata.sh out/data.img
 fi
 ls -l out/initramfs.cpio.lz4 $bin/opti-{init,shell,apps,dex}
