@@ -23,7 +23,9 @@ mod streams;
 mod threads;
 #[cfg(feature = "preview")]
 mod preview;
+mod reflect;
 mod res;
+mod sql;
 mod stock;
 mod vm;
 

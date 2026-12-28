@@ -74,7 +74,7 @@ public class Vector extends Drawable {
     }
 
     /** SVG path data. Coordinates are blown up while curves are flattened, for smoothness. */
-    static Path parse(String s) {
+    public static Path parse(String s) {
         final float K = 24;
         Path p = new Path();
         float x = 0, y = 0, sx = 0, sy = 0, cx = 0, cy = 0;

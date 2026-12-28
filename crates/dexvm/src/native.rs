@@ -5,6 +5,7 @@ use crate::apk::{parse_xml, Element, Value, Zip};
 use crate::res::{Resources, Screen, Style};
 use crate::stock;
 use crate::vm::{pretty, Body, Ref, Vm, R};
+use optikit::proto::AppMsg;
 use optikit::geom::Rect;
 use optikit::raster::Outline;
 use optikit::scene::{Cmd, Op};
@@ -24,6 +25,7 @@ pub struct Host {
     pub cmds: Vec<Cmd>,
     pub clip: Rect,
     pub toasts: Vec<String>,
+    pub notices: Vec<AppMsg>,
     pub finished: bool,
     pub keyboard: bool,
     pub zip: Option<Zip>,
@@ -219,8 +221,11 @@ fn new_instance(vm: &mut Vm, a: usize) -> R<u64> {
 
 fn class_for_name(vm: &mut Vm, a: usize) -> R<u64> {
     let n = vm.text(vm.stack[a])?;
-    let known = format!("L{};", n.replace('.', "/"));
-    if !vm.dexes.iter().any(|d| d.dex.classes.contains_key(known.as_str())) {
+    let elem = n.trim_start_matches('[');
+    let known = if elem.len() < n.len() { n.replace('.', "/") } else { format!("L{};", n.replace('.', "/")) };
+    let class = known.trim_start_matches('[');
+    // A name with a slash is wrong here, though it could be found.
+    if n.contains('/') || class.len() > 1 && !vm.dexes.iter().any(|d| d.dex.classes.contains_key(class)) {
         return Err(vm.throw("Ljava/lang/ClassNotFoundException;", &n));
     }
     let c = vm.class(&known)?;
@@ -229,7 +234,18 @@ fn class_for_name(vm: &mut Vm, a: usize) -> R<u64> {
 
 fn class_name(vm: &mut Vm, a: usize) -> R<u64> {
     let Body::Class(c) = vm.objs[vm.stack[a] as usize].body else { unreachable!() };
-    let n = pretty(&vm.classes[c as usize].name.clone());
+    let n = match &*vm.classes[c as usize].name {
+        "Z" => "boolean".into(),
+        "B" => "byte".into(),
+        "C" => "char".into(),
+        "S" => "short".into(),
+        "I" => "int".into(),
+        "J" => "long".into(),
+        "F" => "float".into(),
+        "D" => "double".into(),
+        "V" => "void".into(),
+        n => pretty(n),
+    };
     Ok(vm.string(&n) as u64)
 }
 
@@ -542,6 +558,8 @@ pub fn table() -> HashMap<&'static str, NativeFn> {
     t.extend(crate::streams::table());
     t.extend(crate::images::table());
     t.extend(crate::files::table());
+    t.extend(crate::reflect::table());
+    t.extend(crate::sql::table());
     t
 }
 
@@ -552,7 +570,7 @@ fn own() -> HashMap<&'static str, NativeFn> {
         "Ljava/lang/Object;clone()Ljava/lang/Object;" => clone;
         "Ljava/lang/Class;getName()Ljava/lang/String;" => class_name;
         "Ljava/lang/Class;newInstance()Ljava/lang/Object;" => new_instance;
-        "Ljava/lang/Class;forName(Ljava/lang/String;)Ljava/lang/Class;" => class_for_name;
+        "Ljava/lang/Class;find(Ljava/lang/String;)Ljava/lang/Class;" => class_for_name;
         "Ljava/lang/Class;isInstance(Ljava/lang/Object;)Z" => |vm, a| {
             let Body::Class(c) = vm.objs[vm.stack[a] as usize].body else { unreachable!() };
             let o = vm.stack[a + 1];
@@ -800,10 +818,13 @@ fn own() -> HashMap<&'static str, NativeFn> {
         "Ljava/lang/Thread;isInterrupted(Ljava/lang/Thread;)Z" => |vm, a| Ok(vm.interrupted(vm.stack[a]) as u64);
         "Lopti/Native;enumValues(Ljava/lang/Class;)[Ljava/lang/Object;" => enum_values;
         "Lopti/Native;create(Ljava/lang/Class;Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;" => create;
-        "Lopti/Native;click(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/Object;)V" => |vm, a| {
-            let n = vm.text(vm.stack[a + 1])?;
-            vm.call_virtual(vm.stack[a], &n, "(Landroid/view/View;)V", &[vm.stack[a + 2]])
+        // Shown at once; the shell keeps it until it is taken back.
+        "Lopti/Native;notify(ILjava/lang/String;Ljava/lang/String;)V" => |vm, a| {
+            let (title, text) = (vm.text(vm.stack[a + 1])?, vm.text(vm.stack[a + 2])?);
+            vm.host.notices.push(AppMsg::Notify { id: vm.stack[a], at: 0, title, text });
+            Ok(0)
         };
+        "Lopti/Native;unnotify(I)V" => |vm, a| { vm.host.notices.push(AppMsg::CancelNotify { id: vm.stack[a] }); Ok(0) };
         "Lopti/Native;packageName()Ljava/lang/String;" => |vm, _| { let p = vm.host.package.clone(); Ok(vm.string(&p) as u64) };
         "Lopti/Native;application()Ljava/lang/String;" => |vm, _| match vm.host.application.clone() {
             Some(p) => Ok(vm.string(&p) as u64),

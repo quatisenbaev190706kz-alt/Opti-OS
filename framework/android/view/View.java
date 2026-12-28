@@ -298,7 +298,7 @@ public class View implements Drawable.Callback, KeyEvent.Callback, android.view.
                 public void onClick(View v) {
                     Context c = context;
                     while (!(c instanceof android.app.Activity) && c instanceof android.content.ContextWrapper) c = ((android.content.ContextWrapper) c).getBaseContext();
-                    opti.Native.click(c == null ? context : c, click, v);
+                    opti.Mirror.call(c == null ? context : c, click, View.class, v);
                 }
             });
         }
@@ -726,6 +726,8 @@ public class View implements Drawable.Callback, KeyEvent.Callback, android.view.
         invalidate();
     }
 
+    private android.animation.StateListAnimator stateAnimator;
+
     protected void onAnimationStart() {}
     protected void onAnimationEnd() {}
 
@@ -739,7 +741,20 @@ public class View implements Drawable.Callback, KeyEvent.Callback, android.view.
     }
 
     public void setTranslationZ(float v) {}
-    public void setStateListAnimator(android.animation.StateListAnimator a) {}
+
+    public void setStateListAnimator(android.animation.StateListAnimator a) {
+        if (stateAnimator == a) return;
+        if (stateAnimator != null) stateAnimator.opti$target(null);
+        stateAnimator = a;
+        if (a == null) return;
+        a.opti$target(this);
+        a.opti$state(getDrawableState());
+    }
+
+    public android.animation.StateListAnimator getStateListAnimator() {
+        return stateAnimator;
+    }
+
     public void setOutlineProvider(ViewOutlineProvider p) {}
     public void invalidateOutline() {}
     public void setClipToOutline(boolean on) {}
@@ -969,6 +984,7 @@ public class View implements Drawable.Callback, KeyEvent.Callback, android.view.
     }
 
     protected void drawableStateChanged() {
+        if (stateAnimator != null) stateAnimator.opti$state(getDrawableState());
         if (background != null && background.isStateful()) background.setState(getDrawableState());
         if (foreground != null && foreground.isStateful()) foreground.setState(getDrawableState());
         invalidate();

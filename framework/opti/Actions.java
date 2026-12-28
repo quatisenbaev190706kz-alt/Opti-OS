@@ -133,11 +133,11 @@ public final class Actions extends LinearLayout {
         return popup != null;
     }
 
-    Drawable moreIcon() {
+    public Drawable moreIcon() {
         return more.getDrawable();
     }
 
-    void moreIcon(Drawable d) {
+    public void moreIcon(Drawable d) {
         more.setImageDrawable(d);
     }
 

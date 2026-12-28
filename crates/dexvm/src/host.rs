@@ -157,6 +157,7 @@ impl App for AppHost {
         for t in self.toasts() {
             cx.toast(&t);
         }
+        self.vm.host.notices.drain(..).for_each(|n| cx.send(n));
         if std::mem::take(&mut self.vm.host.finished) {
             cx.send(optikit::proto::AppMsg::Finish {});
         }

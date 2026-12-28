@@ -146,7 +146,7 @@ public final class Drawables {
         return new ColorStateList(states, colors);
     }
 
-    private static int[] states(Attrs a) {
+    public static int[] states(Attrs a) {
         int[] v = new int[a.getAttributeCount()];
         int n = 0;
         for (int i = 0; i < v.length; i++) {

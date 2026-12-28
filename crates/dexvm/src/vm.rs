@@ -10,6 +10,8 @@ use std::rc::Rc;
 
 /// Heap reference; 0 is null.
 pub type Ref = u32;
+/// What a native method returns to have `Vm::tail` called instead of it.
+pub const TAIL: Ref = u32::MAX - 1;
 /// `Err` carries the thrown exception object.
 pub type R<T> = Result<T, Ref>;
 pub type ClassId = u32;
@@ -20,6 +22,7 @@ const ACC_VISIBLE: u32 = 0x5;
 pub const ACC_STATIC: u32 = 0x8;
 pub const ACC_NATIVE: u32 = 0x100;
 pub const ACC_INTERFACE: u32 = 0x200;
+pub const ACC_ABSTRACT: u32 = 0x400;
 
 pub enum Body {
     Free,
@@ -65,6 +68,9 @@ pub struct Field {
     pub ty: Rc<str>,
     pub slot: usize,
     pub class: ClassId,
+    pub flags: u32,
+    /// its number in the DEX file
+    pub idx: u32,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -80,16 +86,21 @@ pub struct Class {
     pub superclass: Option<ClassId>,
     /// every class and interface this one can be cast to
     pub supers: HashSet<ClassId>,
-    interfaces: Vec<ClassId>,
+    pub interfaces: Vec<ClassId>,
+    pub flags: u32,
+    /// the DEX file it is from and where in it
+    pub def: Option<(usize, usize)>,
     pub elem: Option<ClassId>,
     pub instance: Vec<Field>,
     pub statics: Vec<Field>,
     pub static_vals: Vec<u64>,
     ref_slots: Vec<usize>,
-    methods: HashMap<(Rc<str>, Rc<str>), MethodId>,
+    pub methods: HashMap<(Rc<str>, Rc<str>), MethodId>,
     pub vtable: Vec<MethodId>,
-    vindex: HashMap<(Rc<str>, Rc<str>), u32>,
+    pub vindex: HashMap<(Rc<str>, Rc<str>), u32>,
     state: State,
+    /// a WeakReference: its first field does not keep the object
+    weak: bool,
     /// the java.lang.Class object
     pub mirror: Ref,
 }
@@ -104,6 +115,8 @@ pub struct Method {
     pub code: Option<Rc<Code>>,
     pub native: Option<NativeFn>,
     pub dex: usize,
+    /// its number in the DEX file; for a method of a proxy the one it stands for
+    pub idx: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -157,6 +170,11 @@ pub struct Vm {
     pub collections: usize,
     natives: HashMap<&'static str, NativeFn>,
     pub host: native::Host,
+    /// weak references whose object is gone, until their queue hears of it
+    pub cleared: Vec<Ref>,
+    /// the native method that runs, and what is to run after it
+    pub native: MethodId,
+    pub tail: MethodId,
     /// for move-exception
     pub caught: Ref,
     string_class: ClassId,
@@ -251,6 +269,9 @@ impl Vm {
             collections: 0,
             natives: native::table(),
             host: native::Host::default(),
+            cleared: vec![],
+            native: 0,
+            tail: 0,
             caught: 0,
             string_class: u32::MAX,
             builder_class: u32::MAX,
@@ -289,7 +310,7 @@ impl Vm {
         Err(self.throw("Ljava/lang/NoClassDefFoundError;", &pretty(desc)))
     }
 
-    fn add_class(&mut self, name: Rc<str>, superclass: Option<ClassId>, interfaces: Vec<ClassId>) -> ClassId {
+    pub fn add_class(&mut self, name: Rc<str>, superclass: Option<ClassId>, interfaces: Vec<ClassId>) -> ClassId {
         let id = self.classes.len() as ClassId;
         let mut supers = HashSet::from([id]);
         for s in superclass.iter().chain(&interfaces) {
@@ -301,6 +322,8 @@ impl Vm {
             superclass,
             supers,
             interfaces,
+            flags: 0x11,
+            def: None,
             elem: None,
             instance: sup.map_or(vec![], |s| s.instance.clone()),
             statics: vec![],
@@ -310,6 +333,7 @@ impl Vm {
             vtable: sup.map_or(vec![], |s| s.vtable.clone()),
             vindex: sup.map_or(HashMap::new(), |s| s.vindex.clone()),
             state: State::Ready,
+            weak: sup.is_some_and(|s| s.weak),
             mirror: 0,
         };
         self.classes.push(c);
@@ -336,20 +360,23 @@ impl Vm {
             ifs.push(self.class(&n)?);
         }
         let id = self.add_class(desc.into(), sup, ifs.clone());
-        let field = |vm: &Vm, idx: u32, slot: usize| {
+        self.classes[id as usize].flags = raw.flags;
+        self.classes[id as usize].weak |= matches!(desc, "Ljava/lang/ref/WeakReference;" | "Ljava/lang/ref/PhantomReference;");
+        self.classes[id as usize].def = Some((d, def));
+        let field = |vm: &Vm, idx: u32, flags: u32, slot: usize| {
             let (_, t, n) = vm.dexes[d].dex.fields[idx as usize];
-            Field { name: vm.dexes[d].dex.string(n).into(), ty: ty(vm, t as u32), slot, class: id }
+            Field { name: vm.dexes[d].dex.string(n).into(), ty: ty(vm, t as u32), slot, class: id, flags, idx }
         };
-        for (i, _) in &raw.instance_fields {
-            let f = field(self, *i, self.classes[id as usize].instance.len());
+        for (i, flags) in &raw.instance_fields {
+            let f = field(self, *i, *flags, self.classes[id as usize].instance.len());
             let c = &mut self.classes[id as usize];
             if f.ty.starts_with(['L', '[']) {
                 c.ref_slots.push(f.slot);
             }
             c.instance.push(f);
         }
-        for (slot, (i, _)) in raw.static_fields.iter().enumerate() {
-            let f = field(self, *i, slot);
+        for (slot, (i, flags)) in raw.static_fields.iter().enumerate() {
+            let f = field(self, *i, *flags, slot);
             let v = match raw.init.get(slot) {
                 Some(Init::Bits(b)) => *b,
                 Some(Init::Str(s)) => self.dex_string(d, *s) as u64,
@@ -382,6 +409,7 @@ impl Vm {
                 code: m.code.filter(|_| native.is_none()).map(Rc::new),
                 native,
                 dex: d,
+                idx: m.idx,
             });
             let key = (name, sig);
             self.classes[id as usize].methods.insert(key.clone(), mid);
@@ -427,7 +455,7 @@ impl Vm {
         old.flags & ACC_VISIBLE == 0 && package(&self.classes[old.class as usize].name) != package(&c.name)
     }
 
-    fn put_virtual(c: &mut Class, key: (Rc<str>, Rc<str>), m: MethodId) {
+    pub fn put_virtual(c: &mut Class, key: (Rc<str>, Rc<str>), m: MethodId) {
         match c.vindex.get(&key) {
             Some(&i) => c.vtable[i as usize] = m,
             None => {
@@ -699,6 +727,8 @@ impl Vm {
                 }
             }
         }
+        todo.extend(&self.cleared);
+        let mut weak = Vec::new();
         while let Some(r) = todo.pop() {
             let Some(o) = self.objs.get_mut(r as usize) else { continue };
             if r == 0 || o.mark || matches!(o.body, Body::Free) {
@@ -708,9 +738,22 @@ impl Vm {
             match &o.body {
                 Body::Refs(v) => todo.extend(v),
                 Body::Fields(v) => {
-                    todo.extend(self.classes[o.class as usize].ref_slots.iter().map(|s| v[*s] as Ref));
+                    let c = &self.classes[o.class as usize];
+                    if c.weak {
+                        weak.push(r);
+                    }
+                    todo.extend(c.ref_slots.iter().skip(c.weak as usize).map(|s| v[*s] as Ref));
                 }
                 _ => {}
+            }
+        }
+        for r in weak {
+            let Body::Fields(v) = &self.objs[r as usize].body else { continue };
+            let to = v[0] as usize;
+            if to != 0 && !self.objs[to].mark {
+                let Body::Fields(v) = &mut self.objs[r as usize].body else { continue };
+                v[0] = 0;
+                self.cleared.push(r);
             }
         }
         let objs = &self.objs;
@@ -818,8 +861,13 @@ impl Vm {
             return Err(self.throw(kind, &who));
         };
         self.top = args + me.ins;
+        self.native = m;
         let r = f(self, args);
         self.top = args;
+        // It has put other arguments there, for a method to run in its place.
+        if r == Err(TAIL) {
+            return self.enter(self.tail);
+        }
         r.map(Some)
     }
 

@@ -134,6 +134,27 @@ public final class Native {
     public static native Object[] enumValues(Class<?> type);
     /** new T(context, attrs), or new T(context) if there is no such constructor. */
     public static native Object create(Class<?> type, Object context, Object attrs);
-    /** target.name(view), for android:onClick. */
-    public static native void click(Object target, String name, Object view);
+
+    // --- notifications ---
+    public static native void notify(int id, String title, String text);
+    public static native void unnotify(int id);
+
+    // --- SQLite; what is long is a pointer ---
+    public static native long sqlOpen(String path, boolean readOnly, boolean create);
+    public static native void sqlClose(long db);
+    public static native long sqlPrepare(long db, String sql);
+    public static native int sqlParameters(long statement);
+    public static native void sqlReset(long statement);
+    /** Null, a Long, a Double, a String or a byte[]; the first is 1. */
+    public static native void sqlBind(long statement, int i, Object v);
+    /** Whether there is another row. */
+    public static native boolean sqlStep(long statement);
+    public static native Object sqlValue(long statement, int column);
+    public static native boolean sqlReadOnly(long statement);
+    public static native void sqlFinalize(long statement);
+    public static native int sqlChanges(long db);
+    public static native long sqlLastId(long db);
+    public static native String[] sqlColumns(long statement);
+    /** The values of so many rows, then how many rows there are, if that was asked. */
+    public static native Object[] sqlRows(long statement, int from, int most, boolean count);
 }

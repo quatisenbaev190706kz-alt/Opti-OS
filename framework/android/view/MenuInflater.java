@@ -56,7 +56,7 @@ public class MenuInflater {
         if (click == null) return;
         i.setOnMenuItemClickListener(new MenuItem.OnMenuItemClickListener() {
             public boolean onMenuItemClick(MenuItem i) {
-                opti.Native.click(context, click, i);
+                opti.Mirror.call(opti.Host.activity(context), click, MenuItem.class, i);
                 return true;
             }
         });

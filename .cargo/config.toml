@@ -4,7 +4,7 @@
 linker = "rust-lld"
 rustflags = ["-C", "target-feature=+crt-static"]
 
-# ring, the cryptography under TLS, has some C and assembly.
+# SQLite and ring, the cryptography under TLS, have some C and assembly.
 [env]
-CC_aarch64_unknown_linux_musl = "clang"
+CC_aarch64_unknown_linux_musl = { value = "tools/cc-arm64.sh", relative = true }
 AR_aarch64_unknown_linux_musl = "llvm-ar"

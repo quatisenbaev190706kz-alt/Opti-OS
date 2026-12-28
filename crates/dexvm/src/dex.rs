@@ -49,6 +49,37 @@ pub enum Init {
     Type(u32),
 }
 
+/// A value in an annotation or the initial one of a static field.
+pub enum Value {
+    /// the letter of its type and its bits
+    Bits(char, u64),
+    Str(u32),
+    Type(u32),
+    /// index of the field with the constant
+    Enum(u32),
+    Method(u32),
+    Array(Vec<Value>),
+    Note(Note),
+    Null,
+}
+
+/// An annotation.
+pub struct Note {
+    /// 0 for the build only, 1 to be seen by the app, 2 for the VM
+    pub visibility: u8,
+    pub ty: u32,
+    /// (string index of the name, value)
+    pub values: Vec<(u32, Value)>,
+}
+
+/// What an annotation is on.
+#[derive(Clone, Copy)]
+pub enum On {
+    Class,
+    Field(u32),
+    Method(u32),
+}
+
 pub struct RawClass {
     pub flags: u32,
     pub superclass: Option<u32>,
@@ -95,7 +126,6 @@ impl Cur<'_> {
     }
 }
 
-/// Modified UTF-8: each UTF-16 unit is encoded on its own, NUL as two bytes.
 /// Decodes Java's variant of UTF-8 up to the terminating zero.
 fn mutf8(b: &[u8]) -> Rc<[u16]> {
     let mut v = Vec::new();
@@ -223,35 +253,116 @@ impl Dex {
         if vals != 0 {
             let mut p = Cur { b, o: vals };
             for _ in 0..p.uleb()? {
-                let h = p.u8()?;
-                let (kind, arg) = (h & 0x1f, (h >> 5) as usize);
-                if kind >= 0x1e {
-                    c.init.push(Init::Bits(if kind == 0x1f { arg as u64 } else { 0 }));
-                    continue;
-                }
-                if kind >= 0x1c {
-                    return Err("unsupported static initialiser".into());
-                }
-                let mut v = 0u64;
-                for i in 0..=arg {
-                    v |= (p.u8()? as u64) << (8 * i);
-                }
-                let bits = 8 * (arg + 1);
-                let signed = if bits < 64 { ((v << (64 - bits)) as i64 >> (64 - bits)) as u64 } else { v };
-                c.init.push(match kind {
-                    0x00 | 0x02 | 0x04 => Init::Bits(signed as u32 as u64),
-                    0x06 => Init::Bits(signed),
-                    0x03 => Init::Bits(v),
-                    // Floats are stored with their zero low bytes cut off.
-                    0x10 => Init::Bits(v << (32 - bits.min(32))),
-                    0x11 => Init::Bits(v << (64 - bits)),
-                    0x17 => Init::Str(v as u32),
-                    0x18 => Init::Type(v as u32),
+                c.init.push(match self.value(&mut p, 0)? {
+                    Value::Bits(_, v) => Init::Bits(v),
+                    Value::Str(i) => Init::Str(i),
+                    Value::Type(i) => Init::Type(i),
+                    Value::Null => Init::Bits(0),
                     _ => return Err("unsupported static initialiser".into()),
                 });
             }
         }
         Ok(c)
+    }
+
+    fn value(&self, p: &mut Cur, depth: usize) -> Res<Value> {
+        let h = p.u8()?;
+        let (kind, arg) = (h & 0x1f, (h >> 5) as usize);
+        match kind {
+            _ if depth > 20 => return Err("annotations nested too deeply".into()),
+            0x1f => return Ok(Value::Bits('Z', arg as u64)),
+            0x1e => return Ok(Value::Null),
+            0x1d => return Ok(Value::Note(self.note(p, 1, depth)?)),
+            0x1c => {
+                let mut v = Vec::new();
+                for _ in 0..p.uleb()? {
+                    v.push(self.value(p, depth + 1)?);
+                }
+                return Ok(Value::Array(v));
+            }
+            _ => {}
+        }
+        let mut v = 0u64;
+        for i in 0..=arg {
+            v |= (p.u8()? as u64) << (8 * i);
+        }
+        let bits = 8 * (arg + 1);
+        let signed = if bits < 64 { ((v << (64 - bits)) as i64 >> (64 - bits)) as u64 } else { v };
+        Ok(match kind {
+            0x00 => Value::Bits('B', signed as u32 as u64),
+            0x02 => Value::Bits('S', signed as u32 as u64),
+            0x04 => Value::Bits('I', signed as u32 as u64),
+            0x06 => Value::Bits('J', signed),
+            0x03 => Value::Bits('C', v),
+            // Floats are stored with their zero low bytes cut off.
+            0x10 => Value::Bits('F', v << (32 - bits.min(32))),
+            0x11 => Value::Bits('D', v << (64 - bits)),
+            0x17 => Value::Str(v as u32),
+            0x18 => Value::Type(v as u32),
+            0x1a => Value::Method(v as u32),
+            0x1b => Value::Enum(v as u32),
+            _ => return Err("unsupported value".into()),
+        })
+    }
+
+    fn note(&self, p: &mut Cur, visibility: u8, depth: usize) -> Res<Note> {
+        let ty = p.uleb()?;
+        let mut values = Vec::new();
+        for _ in 0..p.uleb()? {
+            let name = p.uleb()?;
+            values.push((name, self.value(p, depth + 1)?));
+        }
+        Ok(Note { visibility, ty, values })
+    }
+
+    fn notes_at(&self, set: usize) -> Res<Vec<Note>> {
+        let b = &self.data[..];
+        let n = if set == 0 { 0 } else { u32_at(b, set)? as usize };
+        (0..n)
+            .map(|i| {
+                let mut p = Cur { b, o: u32_at(b, set + 4 + 4 * i)? as usize };
+                let v = p.u8()?;
+                self.note(&mut p, v, 0)
+            })
+            .collect()
+    }
+
+    /// The annotations on a class or a member of it.
+    pub fn notes(&self, def: usize, on: On) -> Res<Vec<Note>> {
+        let b = &self.data[..];
+        let dir = u32_at(b, def + 20)? as usize;
+        if dir == 0 {
+            return Ok(vec![]);
+        }
+        let (fields, methods) = (u32_at(b, dir + 4)? as usize, u32_at(b, dir + 8)? as usize);
+        let (from, n, want) = match on {
+            On::Class => return self.notes_at(u32_at(b, dir)? as usize),
+            On::Field(i) => (dir + 16, fields, i),
+            On::Method(i) => (dir + 16 + 8 * fields, methods, i),
+        };
+        for at in (0..n).map(|i| from + 8 * i) {
+            if u32_at(b, at)? == want {
+                return self.notes_at(u32_at(b, at + 4)? as usize);
+            }
+        }
+        Ok(vec![])
+    }
+
+    /// Those on each parameter of a method; empty if there are none at all.
+    pub fn parameter_notes(&self, def: usize, method: u32) -> Res<Vec<Vec<Note>>> {
+        let b = &self.data[..];
+        let dir = u32_at(b, def + 20)? as usize;
+        if dir == 0 {
+            return Ok(vec![]);
+        }
+        let skip = u32_at(b, dir + 4)? as usize + u32_at(b, dir + 8)? as usize;
+        for at in (0..u32_at(b, dir + 12)? as usize).map(|i| dir + 16 + 8 * (skip + i)) {
+            if u32_at(b, at)? == method {
+                let list = u32_at(b, at + 4)? as usize;
+                return (0..u32_at(b, list)? as usize).map(|i| self.notes_at(u32_at(b, list + 4 + 4 * i)? as usize)).collect();
+            }
+        }
+        Ok(vec![])
     }
 
     fn code(&self, o: usize) -> Res<Code> {

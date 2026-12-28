@@ -386,6 +386,12 @@ public abstract class ViewGroup extends View implements ViewParent, ViewManager 
         requestLayout();
     }
 
+    /** From LayoutTransition: v has faded away. */
+    public void opti$gone(View v) {
+        if (leaving != null) leaving.remove(v);
+        invalidate();
+    }
+
     /** Keeps showing v while its animation runs, though it was removed. */
     public void startViewTransition(View v) {}
     public void endViewTransition(View v) {}
