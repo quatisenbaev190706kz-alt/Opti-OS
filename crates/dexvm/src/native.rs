@@ -28,6 +28,8 @@ pub struct Host {
     pub package: String,
     pub theme: u32,
     pub application: Option<String>,
+    /// The main thread has something to do: look at it before sleeping.
+    pub wake: bool,
     /// What the app logs goes to standard output, not to the kernel log.
     pub console: bool,
 }
@@ -643,7 +645,29 @@ pub fn table() -> HashMap<&'static str, NativeFn> {
             }
             Ok(0)
         };
-        "Lopti/Native;sleep(J)V" => |vm, a| { std::thread::sleep(std::time::Duration::from_millis(wide(vm, a).min(60_000))); Ok(0) };
+        "Lopti/Native;sleepUntil(J)V" => |vm, a| vm.sleep_until(wide(vm, a));
+        "Lopti/Native;wait(Ljava/lang/Object;J)V" => |vm, a| vm.object_wait(vm.stack[a], wide(vm, a + 1));
+        "Lopti/Native;holdsLock(Ljava/lang/Object;)Z" => |vm, a| Ok(vm.holds(vm.stack[a]) as u64);
+        "Lopti/Native;wake()V" => |vm, _| { vm.host.wake = true; Ok(0) };
+        "Lopti/Native;crash(Ljava/lang/Throwable;)V" => |vm, a| {
+            let s = vm.describe(vm.stack[a]);
+            if vm.host.console { println!("{s}") } else { s.lines().for_each(|l| optikit::log!("opti-dex: {l}")) }
+            std::process::exit(1)
+        };
+        "Ljava/lang/Object;notify()V" => |vm, a| { vm.notify(vm.stack[a], false)?; Ok(0) };
+        "Ljava/lang/Object;notifyAll()V" => |vm, a| { vm.notify(vm.stack[a], true)?; Ok(0) };
+        "Ljava/lang/Thread;current()Ljava/lang/Thread;" => |vm, _| Ok(vm.threads[vm.cur].object as u64);
+        "Ljava/lang/Thread;begin(Ljava/lang/Thread;)V" => |vm, a| {
+            let c = vm.class("Ljava/lang/Thread;")?;
+            let m = vm.find(c, "run0", "()V").unwrap();
+            vm.spawn(vm.stack[a], m)?;
+            Ok(0)
+        };
+        "Ljava/lang/Thread;yield()V" => |vm, _| vm.yield_now();
+        "Ljava/lang/Thread;interrupted()Z" => |vm, _| Ok(vm.was_interrupted() as u64);
+        // The main thread is null here.
+        "Ljava/lang/Thread;interrupt(Ljava/lang/Thread;)V" => |vm, a| { vm.interrupt(vm.stack[a]); Ok(0) };
+        "Ljava/lang/Thread;isInterrupted(Ljava/lang/Thread;)Z" => |vm, a| Ok(vm.interrupted(vm.stack[a]) as u64);
         "Lopti/Native;enumValues(Ljava/lang/Class;)[Ljava/lang/Object;" => enum_values;
         "Lopti/Native;create(Ljava/lang/Class;Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;" => create;
         "Lopti/Native;click(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/Object;)V" => |vm, a| {

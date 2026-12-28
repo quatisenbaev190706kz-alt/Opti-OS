@@ -16,6 +16,15 @@ public final class SystemClock {
     }
 
     public static void sleep(long ms) {
-        opti.Native.sleep(ms);
+        long end = uptimeMillis() + ms;
+        boolean interrupted = false;
+        while (uptimeMillis() < end) {
+            try {
+                opti.Native.sleepUntil(end);
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
     }
 }

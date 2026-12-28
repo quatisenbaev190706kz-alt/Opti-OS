@@ -8,7 +8,16 @@ public final class Native {
     public static final int REGULAR = 0, BOLD = 1, LIGHT = 2, MONO = 3;
 
     public static native void log(String s);
-    public static native void sleep(long ms);
+
+    // --- threads; times are System.nanoTime() / 1000000 ---
+    public static native void sleepUntil(long ms) throws InterruptedException;
+    /** Object.wait until then; 0 = for ever. */
+    public static native void wait(Object o, long ms) throws InterruptedException;
+    public static native boolean holdsLock(Object o);
+    /** From another thread: the main one has something to do. */
+    public static native void wake();
+    /** Writes the exception to the log and ends the app. */
+    public static native void crash(Throwable e);
 
     // --- what the device is like ---
     public static native float density();

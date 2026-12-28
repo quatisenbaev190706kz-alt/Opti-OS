@@ -12,6 +12,7 @@ mod dex;
 mod host;
 mod interp;
 mod native;
+mod threads;
 #[cfg(feature = "preview")]
 mod preview;
 mod vm;
@@ -37,6 +38,7 @@ fn exec(core: &str, app: &str, class: &str) -> Result<(), String> {
     vm.host.console = true;
     vm.host.lang = "en".into();
     vm.host.dens = 2.0;
+    vm.begin();
     let r = vm.call_static(&format!("L{class};"), "test", "()V", &[]);
     eprintln!("{} collections", vm.collections);
     r.map(|_| ()).map_err(|e| vm.describe(e))

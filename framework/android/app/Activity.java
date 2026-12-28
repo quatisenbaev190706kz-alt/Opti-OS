@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Looper;
 import android.view.ContextThemeWrapper;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
@@ -234,6 +235,7 @@ public class Activity extends ContextThemeWrapper implements KeyEvent.Callback {
     public void overridePendingTransition(int in, int out) {}
 
     public final void runOnUiThread(Runnable r) {
-        r.run();
+        if (Looper.getMainLooper().isCurrentThread()) r.run();
+        else new Handler(Looper.getMainLooper()).post(r);
     }
 }

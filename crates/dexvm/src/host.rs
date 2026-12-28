@@ -3,12 +3,14 @@
 
 use crate::apk::{manifest, Resources, Zip};
 use crate::vm::{load, Vm, R};
-use optikit::app::{App, Ctx};
+use optikit::app::{App, Ctx, Waits};
 use optikit::geom::Rect;
 use optikit::proto::ShellMsg;
 use optikit::{Phase, Ui};
 
 const HOST: &str = "Lopti/Host;";
+/// How long the other threads run before the window looks for events, ms.
+const BACKGROUND: u64 = 5;
 pub const CORE: &str = "/system/framework/core.dex";
 
 pub struct AppHost {
@@ -53,6 +55,7 @@ impl AppHost {
 
     /// Calls into Java. An exception nobody caught ends the app, as on Android.
     fn call(&mut self, name: &str, sig: &str, args: &[u32]) -> u64 {
+        self.vm.begin();
         let r: R<u64> = self.vm.call_static(HOST, name, sig, args);
         match r {
             Ok(v) => v,
@@ -81,6 +84,17 @@ impl AppHost {
         if self.started {
             self.call("back", "()V", &[]);
         }
+    }
+
+    /// What the other threads wait for.
+    pub fn others_wait(&self) -> Waits {
+        self.vm.waits()
+    }
+
+    /// Lets the other threads run a little; true if the window needs a frame.
+    pub fn run_others(&mut self) -> bool {
+        self.vm.run_others(optikit::sys::now_ms() + BACKGROUND);
+        self.vm.host.wake
     }
 
     pub fn draw(&mut self, ui: &mut Ui) {
@@ -116,6 +130,7 @@ impl AppHost {
         self.vm.roots.clear();
         self.vm.host.cmds.clear();
         self.vm.host.clip = Rect::new(0, 0, w, hh);
+        self.vm.host.wake = false;
         // Runs due messages, lays out, draws; answers when to come back.
         let next = self.call("frame", "(II)I", &[w as u32, hh as u32]) as i32;
         if next >= 0 {
@@ -135,6 +150,14 @@ impl App for AppHost {
         if std::mem::take(&mut self.vm.host.finished) {
             cx.send(optikit::proto::AppMsg::Finish {});
         }
+    }
+
+    fn waits(&self) -> Waits {
+        self.others_wait()
+    }
+
+    fn woken(&mut self, _cx: &mut Ctx) -> bool {
+        self.run_others()
     }
 
     fn back(&mut self, _cx: &mut Ctx) -> bool {

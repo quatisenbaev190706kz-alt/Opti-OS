@@ -7,6 +7,7 @@ import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Handler;
+import android.os.Looper;
 import android.os.IBinder;
 import android.util.AttributeSet;
 import opti.Attrs;
@@ -56,7 +57,7 @@ public class View implements Drawable.Callback, KeyEvent.Callback {
         }
     }
 
-    private static final Handler HANDLER = new Handler();
+    private static final Handler HANDLER = new Handler(Looper.getMainLooper());
 
     private final Context context;
     ViewGroup parent;
@@ -536,7 +537,7 @@ public class View implements Drawable.Callback, KeyEvent.Callback {
     }
 
     public void requestLayout() {
-        Host.requestLayout();
+        Host.requestLayout(this);
     }
 
     public boolean isLayoutRequested() {

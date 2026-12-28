@@ -4,6 +4,7 @@
 use crate::apk::Res;
 use crate::dex::{Code, Dex, Init};
 use crate::native::{self, NativeFn};
+use crate::threads::{Monitor, Thread, Wait, PAUSED};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -69,7 +70,8 @@ pub struct Field {
 #[derive(Clone, Copy, PartialEq)]
 enum State {
     Linked,
-    Running,
+    /// by this thread
+    Running(usize),
     Ready,
 }
 
@@ -136,6 +138,16 @@ pub struct Vm {
     pub stack: Vec<u32>,
     pub top: usize,
     pub frames: Vec<Frame>,
+    pub threads: Vec<Thread>,
+    /// the thread whose stack and frames these are
+    pub cur: usize,
+    pub monitors: Vec<Monitor>,
+    pub waits_begun: u64,
+    /// loops and calls until the next `tick`
+    pub fuel: i32,
+    pub slice_end: u64,
+    /// more than 0: do not let others run just because time is up
+    pub hold: u32,
     /// extra roots held by native code
     pub roots: Vec<Ref>,
     pub interned: HashMap<Rc<[u16]>, Ref>,
@@ -224,6 +236,13 @@ impl Vm {
             stack: vec![0; STACK],
             top: 0,
             frames: vec![],
+            threads: vec![Thread::new(0, 0)],
+            cur: 0,
+            monitors: vec![],
+            waits_begun: 0,
+            fuel: 0,
+            slice_end: 0,
+            hold: 0,
             roots: vec![],
             interned: HashMap::new(),
             icache: HashMap::new(),
@@ -420,18 +439,31 @@ impl Vm {
 
     /// Runs the static initialiser if it has not run yet.
     pub fn init_class(&mut self, id: ClassId) -> R<()> {
-        if self.classes[id as usize].state != State::Linked {
-            return Ok(());
+        match self.classes[id as usize].state {
+            State::Linked => {}
+            State::Running(t) if t != self.cur => return self.wait_for(Wait::Class(id)),
+            _ => return Ok(()),
         }
-        self.classes[id as usize].state = State::Running;
+        self.classes[id as usize].state = State::Running(self.cur);
         if let Some(s) = self.classes[id as usize].superclass {
             self.init_class(s)?;
         }
         if let Some(&m) = self.classes[id as usize].methods.get(&("<clinit>".into(), "()V".into())) {
-            self.call(m, &[])?;
+            // Nobody should see the class half ready.
+            self.hold += 1;
+            let r = self.call(m, &[]);
+            self.hold -= 1;
+            if r.is_err() {
+                self.classes[id as usize].state = State::Ready;
+            }
+            r?;
         }
         self.classes[id as usize].state = State::Ready;
         Ok(())
+    }
+
+    pub fn initialising(&self, id: ClassId) -> bool {
+        matches!(self.classes[id as usize].state, State::Running(_))
     }
 
     #[inline(always)]
@@ -656,6 +688,7 @@ impl Vm {
     /// Only called where every live reference is in a register or a root.
     pub fn collect(&mut self) {
         let mut todo: Vec<Ref> = self.stack[..self.top].to_vec();
+        self.thread_roots(&mut todo);
         todo.extend(&self.roots);
         todo.extend(self.interned.values());
         for c in &self.classes {
@@ -704,8 +737,10 @@ impl Vm {
         };
         let e = self.new_object(c);
         self.roots.push(e);
-        let m = self.string(msg);
-        self.set_field(e, "message", m as u64);
+        if !msg.is_empty() {
+            let m = self.string(msg);
+            self.set_field(e, "message", m as u64);
+        }
         let t = self.trace();
         let t = self.string(&t);
         self.set_field(e, "trace", t as u64);
@@ -755,7 +790,7 @@ impl Vm {
         let me = &self.methods[m as usize];
         let args = self.top;
         if let Some(code) = me.code.clone() {
-            if self.frames.len() >= MAX_FRAMES || args + code.regs + 512 > STACK {
+            if self.frames.len() >= MAX_FRAMES || args + code.regs + 512 > self.stack.len() {
                 return Err(self.throw("Ljava/lang/StackOverflowError;", ""));
             }
             // Parameters live in the last registers of the frame.
@@ -786,11 +821,14 @@ impl Vm {
     /// Calls a method from native code and waits for its result.
     pub fn call(&mut self, m: MethodId, args: &[u32]) -> R<u64> {
         let (top, depth) = (self.top, self.frames.len());
-        self.stack[top..top + args.len()].copy_from_slice(args);
-        let r = match self.enter(m) {
-            Ok(Some(v)) => Ok(v),
-            Ok(None) => self.run(depth),
-            Err(e) => Err(e),
+        let r = loop {
+            self.stack[top..top + args.len()].copy_from_slice(args);
+            match self.enter(m) {
+                Ok(Some(v)) => break Ok(v),
+                Ok(None) => break self.run(depth),
+                Err(PAUSED) => self.pause(),
+                Err(e) => break Err(e),
+            }
         };
         self.top = top;
         self.frames.truncate(depth);

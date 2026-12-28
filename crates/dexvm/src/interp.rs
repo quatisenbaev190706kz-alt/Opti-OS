@@ -1,5 +1,6 @@
 //! The instruction loop.
 
+use crate::threads::{MAIN, PAUSED};
 use crate::vm::{pretty, Body, ClassId, Ref, Vm, R};
 use std::rc::Rc;
 
@@ -13,6 +14,10 @@ impl Vm {
         loop {
             match self.exec(depth) {
                 Ok(v) => return Ok(v),
+                // A background thread leaves; anybody else has callers on the
+                // stack of the operating system and waits here.
+                Err(PAUSED) if depth == 0 && self.cur != MAIN => return Err(PAUSED),
+                Err(PAUSED) => self.pause(),
                 Err(e) => self.unwind(e, depth)?,
             }
         }
@@ -144,8 +149,11 @@ impl Vm {
             }}; }
             macro_rules! jump { ($off:expr) => {{
                 let off = $off as i32;
-                if off <= 0 && self.wants_gc() {
-                    self.collect();
+                if off <= 0 {
+                    self.fuel -= 1;
+                    if self.fuel < 0 {
+                        tri!(self.tick());
+                    }
                 }
                 pc = (pc as i32 + off) as usize;
             }}; }
@@ -259,9 +267,10 @@ impl Vm {
                     r!(hi) = self.mirror(c);
                     pc += 2
                 }
-                // One thread runs everything, so a monitor is always free.
-                0x1d | 0x1e => {
-                    if r!(hi) == 0 { fail!(NPE, "synchronized on null") }
+                op @ (0x1d | 0x1e) => {
+                    let o = r!(hi);
+                    if o == 0 { fail!(NPE, "synchronized on null") }
+                    if op == 0x1d { tri!(self.lock(o)) } else { tri!(self.unlock(o)) }
                     pc += 1
                 }
                 0x1f => {
@@ -298,6 +307,7 @@ impl Vm {
                     pc += 2
                 }
                 0x24 | 0x25 => {
+                    if self.wants_gc() { self.collect(); }
                     let c = tri!(self.type_ref(dex, ins!(1) as u32));
                     let vals: Vec<u32> = if w & 255 == 0x24 {
                         let x = ins!(2) as u32 | a4 << 16;
@@ -433,6 +443,8 @@ impl Vm {
                 0x67..=0x6d => { let (c, s) = stat!(); self.classes[c].static_vals[s] = r!(hi) as u64; pc += 2 }
 
                 op @ (0x6e..=0x72 | 0x74..=0x78) => {
+                    self.fuel -= 1;
+                    if self.fuel < 0 { tri!(self.tick()) }
                     if self.wants_gc() { self.collect(); }
                     let idx = ins!(1) as u32;
                     let t = tri!(self.method_ref(dex, idx));

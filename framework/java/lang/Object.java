@@ -17,7 +17,19 @@ public class Object {
 
     protected void finalize() throws Throwable {}
 
-    // Apps run on one thread here, so there is never anybody to wake.
-    public final void notify() {}
-    public final void notifyAll() {}
+    public final native void notify();
+    public final native void notifyAll();
+
+    public final void wait() throws InterruptedException {
+        opti.Native.wait(this, 0);
+    }
+
+    public final void wait(long ms) throws InterruptedException {
+        if (ms < 0) throw new IllegalArgumentException("timeout value is negative");
+        opti.Native.wait(this, ms == 0 ? 0 : System.nanoTime() / 1000000 + ms);
+    }
+
+    public final void wait(long ms, int nanos) throws InterruptedException {
+        wait(nanos > 0 ? ms + 1 : ms);
+    }
 }

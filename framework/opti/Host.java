@@ -11,6 +11,7 @@ import android.content.res.Resources;
 import android.graphics.Canvas;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.os.Vibrator;
 import android.view.Display;
@@ -45,7 +46,7 @@ public final class Host {
     private static final ArrayList<Activity> stack = new ArrayList<Activity>();
     private static final ArrayList<Shown> dialogs = new ArrayList<Shown>();
     private static final Canvas canvas = new Canvas();
-    private static final Handler handler = new Handler();
+    private static final Handler handler = new Handler(Looper.getMainLooper());
     private static Application app;
     private static View focus, touched;
     private static boolean layout = true, dirty, keyboard, visible = true;
@@ -255,9 +256,13 @@ public final class Host {
 
     public static void invalidate() {
         dirty = true;
+        if (!Looper.getMainLooper().isCurrentThread()) Native.wake();
     }
 
-    public static void requestLayout() {
+    public static void requestLayout(View v) {
+        if (!Looper.getMainLooper().isCurrentThread() && shows(v.getRootView())) {
+            throw new CalledFromWrongThreadException("Only the original thread that created a view hierarchy can touch its views.");
+        }
         layout = dirty = true;
     }
 

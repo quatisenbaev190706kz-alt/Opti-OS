@@ -40,11 +40,26 @@ impl Screen {
 
     fn wait(&mut self, ms: u64) {
         let end = Instant::now() + Duration::from_millis(ms);
-        while let Some(t) = self.wake.filter(|t| *t < end) {
-            std::thread::sleep(t.saturating_duration_since(Instant::now()));
-            self.frame();
+        loop {
+            let now = Instant::now();
+            if now >= end {
+                return;
+            }
+            if self.wake.is_some_and(|t| t <= now) {
+                self.frame();
+                continue;
+            }
+            let w = self.app.others_wait();
+            let left = self.wake.map_or(end, |t| t.min(end)) - now;
+            let own = w.at.map(|t| t.saturating_sub(optikit::sys::now_ms()));
+            // Rounded up, or the last millisecond would be a busy loop.
+            let ms = own.into_iter().chain([left.as_millis() as u64 + 1]).min();
+            let happened = optikit::sys::poll_for(&w.fds, ms);
+            let due = w.at.is_some_and(|t| t <= optikit::sys::now_ms());
+            if (due || happened.contains(&true)) && self.app.run_others() {
+                self.wake = Some(Instant::now());
+            }
         }
-        std::thread::sleep(end.saturating_duration_since(Instant::now()));
     }
 
     fn point(&mut self, p: Phase, x: f32, y: f32) {

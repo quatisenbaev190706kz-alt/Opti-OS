@@ -1,0 +1,48 @@
+package android.os;
+
+public class HandlerThread extends Thread {
+    private Looper looper;
+
+    public HandlerThread(String name) {
+        super(name);
+    }
+
+    public HandlerThread(String name, int priority) {
+        super(name);
+    }
+
+    protected void onLooperPrepared() {}
+
+    public void run() {
+        Looper.prepare();
+        synchronized (this) {
+            looper = Looper.myLooper();
+            notifyAll();
+        }
+        onLooperPrepared();
+        Looper.loop();
+    }
+
+    public synchronized Looper getLooper() {
+        while (looper == null && isAlive()) {
+            try {
+                wait();
+            } catch (InterruptedException e) {
+                // It will be there in a moment.
+            }
+        }
+        return looper;
+    }
+
+    public boolean quit() {
+        Looper l = getLooper();
+        if (l != null) l.quit();
+        return l != null;
+    }
+
+    public boolean quitSafely() {
+        Looper l = getLooper();
+        if (l != null) l.quitSafely();
+        return l != null;
+    }
+}

@@ -5,14 +5,17 @@ public class Handler {
         boolean handleMessage(Message m);
     }
 
+    private final Looper looper;
     private final Callback callback;
 
     public Handler() {
-        this(null, null);
+        this((Callback) null);
     }
 
     public Handler(Callback c) {
-        this(null, c);
+        looper = Looper.myLooper();
+        if (looper == null) throw new RuntimeException("Can't create handler inside thread that has not called Looper.prepare()");
+        callback = c;
     }
 
     public Handler(Looper l) {
@@ -20,6 +23,8 @@ public class Handler {
     }
 
     public Handler(Looper l, Callback c) {
+        if (l == null) throw new NullPointerException("looper");
+        looper = l;
         callback = c;
     }
 
@@ -31,7 +36,7 @@ public class Handler {
     }
 
     public final Looper getLooper() {
-        return Looper.getMainLooper();
+        return looper;
     }
 
     public final Message obtainMessage() {
@@ -56,8 +61,7 @@ public class Handler {
     public boolean sendMessageAtTime(Message m, long when) {
         m.target = this;
         m.when = when;
-        getLooper().add(m);
-        return true;
+        return looper.add(m);
     }
 
     public final boolean sendMessageDelayed(Message m, long ms) {
@@ -89,19 +93,18 @@ public class Handler {
     }
 
     public final void removeCallbacks(Runnable r) {
-        getLooper().remove(this, r, 0, null, false);
+        looper.remove(this, r, 0, null, false);
     }
 
     public final void removeMessages(int what) {
-        getLooper().remove(this, null, what, null, false);
+        looper.remove(this, null, what, null, false);
     }
 
     public final void removeCallbacksAndMessages(Object token) {
-        getLooper().remove(this, null, 0, token, true);
+        looper.remove(this, null, 0, token, true);
     }
 
     public final boolean hasMessages(int what) {
-        for (Message m : getLooper().queue) if (m.target == this && m.callback == null && m.what == what) return true;
-        return false;
+        return looper.has(this, what);
     }
 }
