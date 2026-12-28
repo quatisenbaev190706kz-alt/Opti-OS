@@ -6,10 +6,13 @@
 //! `opti-dex exec <framework.dex> <app.dex> <class>` calls the class's static
 //! `test()` and prints what it logs; tools/test-framework.sh uses it.
 //! `opti-dex preview <framework.dex> <apk> <command>...` runs an app without
-//! the system, see preview.rs.
+//! the system, see preview.rs. `opti-dex check <framework.dex> <apk>` lists
+//! what the app would miss, see check.rs.
 
 mod apk;
 mod attrs;
+#[cfg(feature = "preview")]
+mod check;
 mod dex;
 mod host;
 mod interp;
@@ -75,6 +78,10 @@ fn main() {
         }
         #[cfg(feature = "preview")]
         ["preview", core, apk, ref script @ ..] => preview::run(core, apk, script),
+        #[cfg(feature = "preview")]
+        ["check", core, apk] => check::run(core, apk, None),
+        #[cfg(feature = "preview")]
+        ["check", core, apk, package] => check::run(core, apk, Some(package)),
         #[cfg(feature = "preview")]
         ["exec", core, app, class] => exec(core, app, class),
         ["get", url] => get(url),
