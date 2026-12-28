@@ -22,25 +22,57 @@ public class FrameLayout extends ViewGroup {
 
         public LayoutParams(ViewGroup.LayoutParams p) {
             super(p);
-            if (p instanceof LayoutParams) gravity = ((LayoutParams) p).gravity;
+        }
+
+        public LayoutParams(MarginLayoutParams p) {
+            super(p);
+        }
+
+        public LayoutParams(LayoutParams p) {
+            super((MarginLayoutParams) p);
+            gravity = p.gravity;
         }
 
         public LayoutParams(Context c, AttributeSet a) {
             super(c, a);
-            if (a instanceof Attrs) gravity = ((Attrs) a).num("layout_gravity", -1);
+            gravity = Attrs.from(a).num("layout_gravity", -1);
         }
     }
 
+    private boolean all;
+
     public FrameLayout(Context c) {
-        super(c);
+        this(c, null);
     }
 
     public FrameLayout(Context c, AttributeSet a) {
-        super(c, a);
+        this(c, a, 0);
     }
 
-    public FrameLayout(Context c, AttributeSet a, int style) {
-        super(c, a, style);
+    public FrameLayout(Context c, AttributeSet a, int attr) {
+        this(c, a, attr, 0);
+    }
+
+    public FrameLayout(Context c, AttributeSet a, int attr, int style) {
+        super(c, a, attr, style);
+        if (opti$attrs != null) all = opti$attrs.bool("measureAllChildren", false);
+    }
+
+    public void setMeasureAllChildren(boolean on) {
+        all = on;
+    }
+
+    public boolean getMeasureAllChildren() {
+        return all;
+    }
+
+    @Deprecated
+    public boolean getConsiderGoneChildrenWhenMeasuring() {
+        return all;
+    }
+
+    public boolean shouldDelayChildPressedState() {
+        return false;
     }
 
     public LayoutParams generateLayoutParams(AttributeSet a) {
@@ -48,7 +80,7 @@ public class FrameLayout extends ViewGroup {
     }
 
     protected ViewGroup.LayoutParams generateLayoutParams(ViewGroup.LayoutParams p) {
-        return new LayoutParams(p);
+        return p instanceof LayoutParams ? new LayoutParams((LayoutParams) p) : p instanceof MarginLayoutParams ? new LayoutParams((MarginLayoutParams) p) : new LayoutParams(p);
     }
 
     protected LayoutParams generateDefaultLayoutParams() {
@@ -63,7 +95,7 @@ public class FrameLayout extends ViewGroup {
         int mw = 0, mh = 0;
         for (int i = 0; i < getChildCount(); i++) {
             View v = getChildAt(i);
-            if (v.getVisibility() == GONE) continue;
+            if (v.getVisibility() == GONE && !all) continue;
             measureChildWithMargins(v, w, 0, h, 0);
             LayoutParams p = (LayoutParams) v.getLayoutParams();
             mw = Math.max(mw, v.getMeasuredWidth() + p.leftMargin + p.rightMargin);
@@ -78,7 +110,7 @@ public class FrameLayout extends ViewGroup {
             ViewGroup.LayoutParams p = v.getLayoutParams();
             boolean again = p.width == LayoutParams.MATCH_PARENT && MeasureSpec.getMode(w) != MeasureSpec.EXACTLY;
             again |= p.height == LayoutParams.MATCH_PARENT && MeasureSpec.getMode(h) != MeasureSpec.EXACTLY;
-            if (v.getVisibility() == GONE || !again) continue;
+            if (v.getVisibility() == GONE && !all || !again) continue;
             measureChildWithMargins(v, MeasureSpec.makeMeasureSpec(ow, MeasureSpec.EXACTLY), 0, MeasureSpec.makeMeasureSpec(oh, MeasureSpec.EXACTLY), 0);
         }
     }
@@ -94,5 +126,9 @@ public class FrameLayout extends ViewGroup {
             int y = y0 + p.topMargin + Gravity.place(Gravity.vertical(g), h - p.topMargin - p.bottomMargin, vh);
             v.layout(x, y, x + vw, y + vh);
         }
+    }
+
+    public CharSequence getAccessibilityClassName() {
+        return "android.widget.FrameLayout";
     }
 }

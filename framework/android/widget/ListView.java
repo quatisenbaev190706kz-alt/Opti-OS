@@ -1,254 +1,278 @@
 package android.widget;
 
 import android.content.Context;
-import android.database.DataSetObserver;
 import android.graphics.Canvas;
-import android.graphics.Paint;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.util.AttributeSet;
-import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import java.util.ArrayList;
-import opti.Drag;
+import opti.Drawables;
 import opti.Theme;
 
-/** Holds only the rows in sight and reuses their views. */
-public class ListView extends AdapterView<ListAdapter> {
-    public static final int CHOICE_MODE_NONE = 0;
+public class ListView extends AbsListView {
+    public class FixedViewInfo {
+        public View view;
+        public Object data;
+        public boolean isSelectable;
+    }
 
-    private ListAdapter adapter;
-    /** The row at the top and how far it is above the edge (zero or less). */
-    private int first, offset;
-    private boolean stale;
-    private final ArrayList<View> spare = new ArrayList<View>();
-    private int pressed = -1;
-    private boolean divided = true, longDone;
-
-    private final DataSetObserver observer = new DataSetObserver() {
-        public void onChanged() {
-            stale = true;
-            showEmpty();
-            requestLayout();
-        }
-    };
-    private final Drag drag = new Drag(true) {
-        protected boolean move(int d) {
-            return scrollRows(d);
-        }
-    };
-    private final Runnable longPress = new Runnable() {
-        public void run() {
-            OnItemLongClickListener l = getOnItemLongClickListener();
-            int i = pressed;
-            if (i < 0 || l == null) return;
-            longDone = l.onItemLongClick(ListView.this, getChildAt(i - first), i, adapter.getItemId(i));
-            if (longDone) press(-1);
-        }
-    };
+    private Drawable divider, overHeader, overFooter;
+    private int dividerHeight;
+    private boolean headerLines = true, footerLines = true, itemsFocus;
+    private final ArrayList<FixedViewInfo> headers = new ArrayList<FixedViewInfo>(), footers = new ArrayList<FixedViewInfo>();
 
     public ListView(Context c) {
         this(c, null);
     }
 
     public ListView(Context c, AttributeSet a) {
-        this(c, a, 0);
+        this(c, a, android.R.attr.listViewStyle);
     }
 
-    public ListView(Context c, AttributeSet a, int style) {
-        super(c, a, style);
+    public ListView(Context c, AttributeSet a, int attr) {
+        this(c, a, attr, 0);
+    }
+
+    public ListView(Context c, AttributeSet a, int attr, int style) {
+        super(c, a, attr, style);
+        // A divider that is @null is none, one nobody speaks of is the usual one.
+        setDivider(opti$says("divider") ? Drawables.get(opti$attrs, "divider") : Drawables.stock("opti_divider", Theme.of(c)));
+        if (opti$attrs == null) return;
+        if (opti$attrs.has("dividerHeight")) setDividerHeight(opti$attrs.px("dividerHeight", 0));
+        headerLines = opti$attrs.bool("headerDividersEnabled", true);
+        footerLines = opti$attrs.bool("footerDividersEnabled", true);
+        CharSequence[] l = opti$attrs.ref("entries") == 0 ? null : getResources().getTextArray(opti$attrs.ref("entries"));
+        if (l != null) setAdapter(new ArrayAdapter<CharSequence>(c, android.R.layout.simple_list_item_1, l));
+    }
+
+    // --- headers and footers ---
+
+    private void add(ArrayList<FixedViewInfo> to, View v, Object data, boolean selectable) {
+        FixedViewInfo i = new FixedViewInfo();
+        i.view = v;
+        i.data = data;
+        i.isSelectable = selectable;
+        to.add(i);
+        if (adapter == null) return;
+        if (!(adapter instanceof HeaderViewListAdapter)) super.setAdapter(wrap(adapter));
+        else invalidateViews();
+    }
+
+    private ListAdapter wrap(ListAdapter a) {
+        return new HeaderViewListAdapter(headers, footers, a);
+    }
+
+    public void addHeaderView(View v, Object data, boolean selectable) {
+        add(headers, v, data, selectable);
+    }
+
+    public void addHeaderView(View v) {
+        add(headers, v, null, true);
+    }
+
+    public int getHeaderViewsCount() {
+        return headers.size();
+    }
+
+    private boolean remove(ArrayList<FixedViewInfo> l, View v) {
+        for (int i = 0; i < l.size(); i++) {
+            if (l.get(i).view != v) continue;
+            l.remove(i);
+            invalidateViews();
+            return true;
+        }
+        return false;
+    }
+
+    public boolean removeHeaderView(View v) {
+        return remove(headers, v);
+    }
+
+    public void addFooterView(View v, Object data, boolean selectable) {
+        add(footers, v, data, selectable);
+    }
+
+    public void addFooterView(View v) {
+        add(footers, v, null, true);
+    }
+
+    public int getFooterViewsCount() {
+        return footers.size();
+    }
+
+    public boolean removeFooterView(View v) {
+        return remove(footers, v);
     }
 
     public ListAdapter getAdapter() {
-        return adapter;
+        return super.getAdapter();
     }
 
     public void setAdapter(ListAdapter a) {
-        if (adapter != null) adapter.unregisterDataSetObserver(observer);
-        adapter = a;
-        if (a != null) a.registerDataSetObserver(observer);
-        first = offset = 0;
-        spare.clear();
-        observer.onChanged();
+        super.setAdapter(headers.isEmpty() && footers.isEmpty() ? a : wrap(a));
     }
 
-    public void setDivider(android.graphics.drawable.Drawable d) {
-        divided = d != null;
-        invalidate();
+    // --- layout ---
+
+    int gap() {
+        return dividerHeight;
     }
 
-    public void setDividerHeight(int h) {
-        divided = h > 0;
-        invalidate();
+    void measureItem(View v) {
+        int w = MeasureSpec.makeMeasureSpec(wide(), MeasureSpec.EXACTLY), h = v.getLayoutParams().height;
+        v.measure(getChildMeasureSpec(w, 0, v.getLayoutParams().width), h >= 0 ? MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY) : MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
     }
 
-    public void setSelection(int i) {
-        first = Math.max(0, i);
-        offset = 0;
-        stale = true;
-        requestLayout();
+    /** The width of an item, also while measuring. */
+    private int wide() {
+        return Math.max(0, getMeasuredWidth() - getPaddingLeft() - getPaddingRight());
     }
 
-    public void smoothScrollToPosition(int i) {
-        setSelection(i);
-    }
-
-    public int getFirstVisiblePosition() {
-        return first;
-    }
-
-    public int getLastVisiblePosition() {
-        return first + getChildCount() - 1;
-    }
-
-    protected ViewGroup.LayoutParams generateDefaultLayoutParams() {
-        return new ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-    }
-
-    private View row(int i, int at, int width) {
-        int type = adapter.getItemViewType(i);
-        View old = null;
-        for (int k = spare.size() - 1; k >= 0 && old == null; k--) {
-            if (((Integer) spare.get(k).getTag(R_TYPE)) == type) old = spare.remove(k);
-        }
-        View v = adapter.getView(i, old, this);
-        v.setTag(R_TYPE, type);
-        addView(v, at);
-        measureRow(v, width);
-        return v;
-    }
-
-    private static final int R_TYPE = 0x7f7f0001;
-
-    private void recycle(int at) {
-        spare.add(getChildAt(at));
-        removeViewAt(at);
+    void place(View v, int column, int y, int h) {
+        v.layout(getPaddingLeft(), y, getPaddingLeft() + v.getMeasuredWidth(), y + v.getMeasuredHeight());
     }
 
     protected void onMeasure(int w, int h) {
-        int width = getDefaultSize(Theme.px(200), w);
-        if (MeasureSpec.getMode(h) == MeasureSpec.EXACTLY) {
-            setMeasuredDimension(width, MeasureSpec.getSize(h));
+        int width = MeasureSpec.getSize(w);
+        if (MeasureSpec.getMode(w) == MeasureSpec.UNSPECIFIED) width = getCount() == 0 ? Theme.px(200) : opti.Menus.width(this);
+        int room = MeasureSpec.getMode(h) == MeasureSpec.UNSPECIFIED ? Integer.MAX_VALUE : MeasureSpec.getSize(h), pad = getPaddingTop() + getPaddingBottom();
+        boolean same = width == getMeasuredWidth();
+        int before = getMeasuredHeight();
+        setMeasuredDimension(width, room == Integer.MAX_VALUE ? 0 : room);
+        if (MeasureSpec.getMode(h) == MeasureSpec.EXACTLY || width <= 0) return;
+        if (!stale && same && getChildCount() > 0 && getChildCount() < getCount()) {
+            // Not all of them fit last time.
+            setMeasuredDimension(width, Math.min(room, before));
             return;
         }
-        // Wraps its rows, as many as fit.
-        int room = MeasureSpec.getMode(h) == MeasureSpec.UNSPECIFIED ? Integer.MAX_VALUE : MeasureSpec.getSize(h), pad = getPaddingTop() + getPaddingBottom();
-        int inner = width - getPaddingLeft() - getPaddingRight(), sum = pad;
-        if (!stale && getChildCount() > 0) {
-            for (int i = 0; i < getChildCount(); i++) sum += measureRow(getChildAt(i), inner);
-            if (getChildCount() < getCount()) sum = Math.max(sum, getMeasuredHeight());
-        } else {
-            while (getChildCount() > 0) recycle(0);
-            for (int i = 0; i < getCount() && sum < room && i < 200; i++) {
-                sum += row(i, 0, inner).getMeasuredHeight();
-                recycle(0);
-            }
-            stale = true;
+        if (stale || getChildCount() == 0 || !same) {
+            setMeasuredDimension(width, Math.min(room, wrapped(room) + pad));
+            return;
+        }
+        int sum = pad;
+        for (int i = 0; i < getChildCount(); i++) {
+            measureItem(getChildAt(i));
+            sum += getChildAt(i).getMeasuredHeight() + (i > 0 ? dividerHeight : 0);
         }
         setMeasuredDimension(width, Math.min(room, sum));
     }
 
-    private int measureRow(View v, int width) {
-        int h = v.getLayoutParams().height;
-        v.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), h >= 0 ? MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY) : MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
-        return v.getMeasuredHeight();
+    // --- looks ---
+
+    public Drawable getDivider() {
+        return divider;
     }
 
-    protected void onLayout(boolean changed, int l, int t, int r, int b) {
-        // Rows stay in place unless the data changed: a finger may be on one.
-        if (stale) while (getChildCount() > 0) recycle(getChildCount() - 1);
-        stale = false;
-        for (int i = 0; i < getChildCount(); i++) measureRow(getChildAt(i), getWidth() - getPaddingLeft() - getPaddingRight());
-        fill();
-    }
-
-    /** Adds and removes rows so that they cover the view exactly. */
-    private void fill() {
-        int n = getCount(), width = getWidth() - getPaddingLeft() - getPaddingRight(), room = getHeight() - getPaddingTop() - getPaddingBottom();
-        if (n == 0 || width <= 0 || room <= 0) return;
-        if (first >= n) {
-            first = n - 1;
-            offset = 0;
-        }
-        while (offset > 0 && first > 0) offset -= row(--first, 0, width).getMeasuredHeight();
-        if (offset > 0) offset = 0;
-        while (getChildCount() > 1 && offset + getChildAt(0).getMeasuredHeight() <= 0) {
-            offset += getChildAt(0).getMeasuredHeight();
-            first++;
-            recycle(0);
-        }
-        int y = offset;
-        for (int i = 0; i < getChildCount(); i++) y += getChildAt(i).getMeasuredHeight();
-        while (y < room && first + getChildCount() < n) y += row(first + getChildCount(), getChildCount(), width).getMeasuredHeight();
-        // Past the end: pull the rows down, adding some at the top.
-        if (y < room) {
-            offset += room - y;
-            while (offset > 0 && first > 0) offset -= row(--first, 0, width).getMeasuredHeight();
-            if (offset > 0) offset = 0;
-        }
-        y = getPaddingTop() + offset;
-        int x = getPaddingLeft();
-        for (int i = 0; i < getChildCount(); i++) {
-            View v = getChildAt(i);
-            if (y >= getHeight()) {
-                while (getChildCount() > i) recycle(getChildCount() - 1);
-                break;
-            }
-            v.layout(x, y, x + width, y + v.getMeasuredHeight());
-            y += v.getMeasuredHeight();
-        }
-    }
-
-    private boolean scrollRows(int d) {
-        int f = first, o = offset;
-        offset -= d;
-        fill();
-        invalidate();
-        return d == 0 || f != first || o != offset;
-    }
-
-    private void press(int i) {
-        if (pressed >= first && pressed - first < getChildCount()) getChildAt(pressed - first).setPressed(false);
-        pressed = i;
-        if (i >= 0) getChildAt(i - first).setPressed(true);
-        removeCallbacks(longPress);
-        if (i >= 0) postDelayed(longPress, ViewConfiguration.getLongPressTimeout());
+    public void setDivider(Drawable d) {
+        divider = d;
+        dividerHeight = d == null ? 0 : Math.max(0, d.getIntrinsicHeight());
+        requestLayout();
         invalidate();
     }
 
-    public boolean onInterceptTouchEvent(MotionEvent e) {
-        return drag.intercept(e);
+    public int getDividerHeight() {
+        return dividerHeight;
     }
 
-    public boolean onTouchEvent(MotionEvent e) {
-        boolean dragging = drag.intercept(e);
-        drag.touch(e);
-        if (e.getAction() == MotionEvent.ACTION_DOWN) {
-            longDone = false;
-            int hit = -1;
-            for (int i = 0; i < getChildCount(); i++) if (e.getY() >= getChildAt(i).getTop() && e.getY() < getChildAt(i).getBottom()) hit = first + i;
-            press(!dragging && hit >= 0 && adapter.isEnabled(hit) ? hit : -1);
-        } else if (dragging || e.getAction() == MotionEvent.ACTION_CANCEL) {
-            if (pressed >= 0) press(-1);
-        } else if (e.getAction() == MotionEvent.ACTION_UP && pressed >= 0) {
-            int i = pressed;
-            View v = getChildAt(i - first);
-            press(-1);
-            OnItemClickListener l = getOnItemClickListener();
-            if (l != null && !longDone) l.onItemClick(this, v, i, adapter.getItemId(i));
-        }
-        return true;
+    public void setDividerHeight(int h) {
+        dividerHeight = h;
+        requestLayout();
+        invalidate();
+    }
+
+    public void setHeaderDividersEnabled(boolean on) {
+        headerLines = on;
+        invalidate();
+    }
+
+    public boolean areHeaderDividersEnabled() {
+        return headerLines;
+    }
+
+    public void setFooterDividersEnabled(boolean on) {
+        footerLines = on;
+        invalidate();
+    }
+
+    public boolean areFooterDividersEnabled() {
+        return footerLines;
+    }
+
+    public void setOverscrollHeader(Drawable d) {
+        overHeader = d;
+    }
+
+    public Drawable getOverscrollHeader() {
+        return overHeader;
+    }
+
+    public void setOverscrollFooter(Drawable d) {
+        overFooter = d;
+    }
+
+    public Drawable getOverscrollFooter() {
+        return overFooter;
+    }
+
+    /** Drawn over the divider after item i; an ExpandableListView has one for children. */
+    Drawable divider(int i) {
+        return divider;
     }
 
     protected void dispatchDraw(Canvas c) {
-        Paint p = new Paint();
-        if (pressed >= first && pressed - first < getChildCount()) {
-            View v = getChildAt(pressed - first);
-            p.setColor(Theme.PRESS);
-            c.drawRect(v.getLeft(), v.getTop(), v.getRight(), v.getBottom(), p);
-        }
         super.dispatchDraw(c);
-        p.setColor(0x1f000000);
-        if (divided) for (int i = 0; i + 1 < getChildCount(); i++) c.drawRect(getPaddingLeft(), getChildAt(i).getBottom() - 1, getWidth() - getPaddingRight(), getChildAt(i).getBottom(), p);
+        if (divider == null || dividerHeight <= 0) return;
+        int n = getCount();
+        // A plain colour has no size of its own and takes the whole gap.
+        for (int i = 0; i + 1 < getChildCount(); i++) {
+            int at = first + i;
+            if (!headerLines && at < headers.size() || !footerLines && at + 1 >= n - footers.size()) continue;
+            Drawable d = divider(at);
+            if (d == null) continue;
+            int y = getChildAt(i).getBottom();
+            d.setBounds(getPaddingLeft(), y, getWidth() - getPaddingRight(), y + dividerHeight);
+            d.draw(c);
+        }
+    }
+
+    public boolean isOpaque() {
+        return getBackground() instanceof ColorDrawable && getBackground().getOpacity() == android.graphics.PixelFormat.OPAQUE;
+    }
+
+    // --- the rest ---
+
+    public int getMaxScrollAmount() {
+        return getHeight() / 3;
+    }
+
+    public void smoothScrollByOffset(int d) {
+        smoothScrollToPosition(d < 0 ? first + d : getLastVisiblePosition() + d);
+    }
+
+    public void setSelectionAfterHeaderView() {
+        setSelection(headers.size());
+    }
+
+    public void setItemsCanFocus(boolean on) {
+        itemsFocus = on;
+    }
+
+    public boolean getItemsCanFocus() {
+        return itemsFocus;
+    }
+
+    @Deprecated
+    public long[] getCheckItemIds() {
+        return getCheckedItemIds();
+    }
+
+    protected ViewGroup.LayoutParams generateLayoutParams(ViewGroup.LayoutParams p) {
+        return super.generateLayoutParams(p);
+    }
+
+    public CharSequence getAccessibilityClassName() {
+        return "android.widget.ListView";
     }
 }

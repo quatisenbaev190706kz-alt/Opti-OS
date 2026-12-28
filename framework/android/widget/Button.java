@@ -1,11 +1,8 @@
 package android.widget;
 
 import android.content.Context;
-import android.graphics.drawable.Drawable;
 import android.util.AttributeSet;
 import android.view.Gravity;
-import opti.Attrs;
-import opti.Face;
 import opti.Theme;
 
 public class Button extends TextView {
@@ -14,23 +11,27 @@ public class Button extends TextView {
     }
 
     public Button(Context c, AttributeSet a) {
-        this(c, a, 0);
+        this(c, a, android.R.attr.buttonStyle);
     }
 
-    public Button(Context c, AttributeSet set, int style) {
-        super(c, set, style);
-        Attrs a = set instanceof Attrs ? (Attrs) set : null;
-        setClickable(true);
-        if (a == null || !a.has("gravity")) setGravity(Gravity.CENTER);
-        if (a == null || !a.has("textSize")) setTextSize(15);
-        if (a == null || !a.has("background")) {
-            Drawable d = new Face(a == null ? Theme.BUTTON : a.color("backgroundTint", Theme.BUTTON));
-            int l = getPaddingLeft(), t = getPaddingTop(), r = getPaddingRight(), b = getPaddingBottom();
-            setBackground(d);
-            if (l + t + r + b == 0) setPadding(Theme.px(16), Theme.px(10), Theme.px(16), Theme.px(10));
-            else setPadding(l, t, r, b);
-        }
-        if (a == null || !a.has("minHeight")) setMinimumHeight(Theme.px(48));
-        if (a == null || !a.has("minWidth")) setMinimumWidth(Theme.px(64));
+    public Button(Context c, AttributeSet a, int attr) {
+        this(c, a, attr, 0);
+    }
+
+    public Button(Context c, AttributeSet a, int attr, int style) {
+        super(c, a, attr, style);
+        if (!opti$says("clickable")) setClickable(true);
+        if (!opti$says("focusable")) setFocusable(true);
+        // The buttons with a mark look like plain texts.
+        if (this instanceof CompoundButton && !(this instanceof ToggleButton)) return;
+        if (!opti$says("gravity")) setGravity(Gravity.CENTER);
+        if (!opti$says("textSize") && !opti$says("textAppearance")) setTextSize(15);
+        opti$standard("opti_button");
+        if (!opti$says("minHeight")) setMinHeight(Theme.px(48));
+        if (!opti$says("minWidth")) setMinWidth(Theme.px(64));
+    }
+
+    public CharSequence getAccessibilityClassName() {
+        return "android.widget.Button";
     }
 }

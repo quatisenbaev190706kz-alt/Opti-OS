@@ -544,6 +544,7 @@ public final class Host {
         focus = v;
         if (old != null) old.opti$focusChanged(false);
         if (v != null && focus == v) v.opti$focusChanged(true);
+        if (v != null && focus == v && v.getParent() != null) v.getParent().requestChildFocus(v, v);
         if (focus == null || !focus.onCheckIsTextEditor()) keyboard(false);
         View any = v != null ? v : old;
         if (any.isAttachedToWindow()) any.getViewTreeObserver().opti$focus(old, v);

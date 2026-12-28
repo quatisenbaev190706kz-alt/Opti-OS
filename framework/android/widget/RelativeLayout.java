@@ -2,6 +2,7 @@ package android.widget;
 
 import android.content.Context;
 import android.util.AttributeSet;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import opti.Attrs;
@@ -26,6 +27,7 @@ public class RelativeLayout extends ViewGroup {
         final int[] rules = new int[16];
         int l, t, r, b;
         boolean placed;
+        public boolean alignWithParent;
 
         public LayoutParams(int w, int h) {
             super(w, h);
@@ -35,10 +37,20 @@ public class RelativeLayout extends ViewGroup {
             super(p);
         }
 
+        public LayoutParams(MarginLayoutParams p) {
+            super(p);
+        }
+
+        public LayoutParams(LayoutParams p) {
+            super((MarginLayoutParams) p);
+            System.arraycopy(p.rules, 0, rules, 0, rules.length);
+            alignWithParent = p.alignWithParent;
+        }
+
         public LayoutParams(Context c, AttributeSet set) {
             super(c, set);
-            if (!(set instanceof Attrs)) return;
-            Attrs a = (Attrs) set;
+            Attrs a = Attrs.from(set);
+            alignWithParent = a.bool("layout_alignWithParentIfMissing", false);
             for (int i = 0; i < NAMES.length; i++) {
                 if (a.ref(NAMES[i]) != 0) addRule(i, a.ref(NAMES[i]));
                 else if (a.bool(NAMES[i], false)) addRule(i, TRUE);
@@ -56,18 +68,62 @@ public class RelativeLayout extends ViewGroup {
         public void removeRule(int rule) {
             addRule(rule, 0);
         }
+
+        public int getRule(int rule) {
+            return rules[rule < 16 ? rule : SAME[rule - 16]];
+        }
+
+        public int[] getRules() {
+            return rules;
+        }
     }
 
+    private int gravity = Gravity.TOP | Gravity.LEFT, still;
+
     public RelativeLayout(Context c) {
-        super(c);
+        this(c, null);
     }
 
     public RelativeLayout(Context c, AttributeSet a) {
-        super(c, a);
+        this(c, a, 0);
     }
 
-    public RelativeLayout(Context c, AttributeSet a, int style) {
-        super(c, a, style);
+    public RelativeLayout(Context c, AttributeSet a, int attr) {
+        this(c, a, attr, 0);
+    }
+
+    public RelativeLayout(Context c, AttributeSet a, int attr, int style) {
+        super(c, a, attr, style);
+        if (opti$attrs == null) return;
+        if (opti$attrs.has("gravity")) setGravity(opti$attrs.num("gravity", gravity));
+        still = opti$attrs.ref("ignoreGravity");
+    }
+
+    public void setGravity(int g) {
+        if ((g & Gravity.HORIZONTAL_GRAVITY_MASK) == 0) g |= Gravity.LEFT;
+        if ((g & Gravity.VERTICAL_GRAVITY_MASK) == 0) g |= Gravity.TOP;
+        gravity = g;
+        requestLayout();
+    }
+
+    public int getGravity() {
+        return gravity;
+    }
+
+    public void setHorizontalGravity(int g) {
+        setGravity(gravity & ~Gravity.HORIZONTAL_GRAVITY_MASK | g & Gravity.HORIZONTAL_GRAVITY_MASK);
+    }
+
+    public void setVerticalGravity(int g) {
+        setGravity(gravity & ~Gravity.VERTICAL_GRAVITY_MASK | g & Gravity.VERTICAL_GRAVITY_MASK);
+    }
+
+    public void setIgnoreGravity(int id) {
+        still = id;
+    }
+
+    public boolean shouldDelayChildPressedState() {
+        return false;
     }
 
     public LayoutParams generateLayoutParams(AttributeSet a) {
@@ -75,7 +131,7 @@ public class RelativeLayout extends ViewGroup {
     }
 
     protected ViewGroup.LayoutParams generateLayoutParams(ViewGroup.LayoutParams p) {
-        return new LayoutParams(p);
+        return p instanceof LayoutParams ? new LayoutParams((LayoutParams) p) : p instanceof MarginLayoutParams ? new LayoutParams((MarginLayoutParams) p) : new LayoutParams(p);
     }
 
     protected LayoutParams generateDefaultLayoutParams() {
@@ -95,8 +151,14 @@ public class RelativeLayout extends ViewGroup {
         return null;
     }
 
+    /** Whether a rule names a view that is not there. */
+    private boolean lost(int id) {
+        return id != 0 && other(id) == null;
+    }
+
     /** One axis of a child: {from, to}, each -1 if the rules leave it open. */
-    private int[] edges(int[] rules, int size, boolean vertical) {
+    private int[] edges(LayoutParams p, int size, boolean vertical) {
+        int[] rules = p.rules;
         int before = vertical ? ABOVE : LEFT_OF, after = vertical ? BELOW : RIGHT_OF;
         int first = vertical ? ALIGN_TOP : ALIGN_LEFT, last = vertical ? ALIGN_BOTTOM : ALIGN_RIGHT;
         int[] e = {-1, -1};
@@ -105,8 +167,9 @@ public class RelativeLayout extends ViewGroup {
         if ((o = other(rules[after])) != null) e[0] = vertical ? o.b + o.bottomMargin : o.r + o.rightMargin;
         if ((o = other(rules[first])) != null) e[0] = vertical ? o.t : o.l;
         if ((o = other(rules[last])) != null) e[1] = vertical ? o.b : o.r;
-        if (rules[vertical ? ALIGN_PARENT_TOP : ALIGN_PARENT_LEFT] != 0) e[0] = 0;
-        if (rules[vertical ? ALIGN_PARENT_BOTTOM : ALIGN_PARENT_RIGHT] != 0) e[1] = size;
+        boolean instead = p.alignWithParent;
+        if (rules[vertical ? ALIGN_PARENT_TOP : ALIGN_PARENT_LEFT] != 0 || instead && e[0] < 0 && (lost(rules[after]) || lost(rules[first]))) e[0] = 0;
+        if (rules[vertical ? ALIGN_PARENT_BOTTOM : ALIGN_PARENT_RIGHT] != 0 || instead && e[1] < 0 && (lost(rules[before]) || lost(rules[last]))) e[1] = size;
         return e;
     }
 
@@ -118,12 +181,17 @@ public class RelativeLayout extends ViewGroup {
             if (p.rules[rule] == 0) continue;
             for (int i = 0; i < getChildCount(); i++) if (getChildAt(i).getId() == p.rules[rule]) place(getChildAt(i), w, h, exactW, exactH);
         }
-        int[] x = edges(p.rules, w, false), y = edges(p.rules, h, true);
+        int[] x = edges(p, w, false), y = edges(p, h, true);
         v.measure(spec(x, w, p.width, p.leftMargin, p.rightMargin, exactW), spec(y, h, p.height, p.topMargin, p.bottomMargin, exactH));
         boolean cx = p.rules[CENTER_IN_PARENT] != 0 || p.rules[CENTER_HORIZONTAL] != 0, cy = p.rules[CENTER_IN_PARENT] != 0 || p.rules[CENTER_VERTICAL] != 0;
         p.l = start(x, w, v.getMeasuredWidth(), p.leftMargin, p.rightMargin, cx);
         p.t = start(y, h, v.getMeasuredHeight(), p.topMargin, p.bottomMargin, cy);
         p.r = p.l + v.getMeasuredWidth();
+        LayoutParams o = other(p.rules[ALIGN_BASELINE]);
+        if (o != null && v.getBaseline() >= 0) for (int i = 0; i < getChildCount(); i++) {
+            View u = getChildAt(i);
+            if (u.getLayoutParams() == o && u.getBaseline() >= 0) p.t = o.t + u.getBaseline() - v.getBaseline();
+        }
         p.b = p.t + v.getMeasuredHeight();
     }
 
@@ -171,11 +239,41 @@ public class RelativeLayout extends ViewGroup {
     }
 
     protected void onLayout(boolean changed, int l, int t, int r, int b) {
-        int x = getPaddingLeft(), y = getPaddingTop();
+        int x = getPaddingLeft(), y = getPaddingTop(), dx = 0, dy = 0;
+        if (gravity != (Gravity.TOP | Gravity.LEFT)) {
+            // The gravity moves everything as one block.
+            int left = Integer.MAX_VALUE, top = left, right = 0, bottom = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View v = getChildAt(i);
+                LayoutParams p = (LayoutParams) v.getLayoutParams();
+                if (v.getVisibility() == GONE || still != 0 && v.getId() == still) continue;
+                left = Math.min(left, p.l - p.leftMargin);
+                top = Math.min(top, p.t - p.topMargin);
+                right = Math.max(right, p.r + p.rightMargin);
+                bottom = Math.max(bottom, p.b + p.bottomMargin);
+            }
+            if (left != Integer.MAX_VALUE) {
+                dx = Gravity.horizontal(gravity) == Gravity.LEFT ? 0 : Gravity.place(Gravity.horizontal(gravity), r - l - x - getPaddingRight(), right - left) - left;
+                dy = Gravity.vertical(gravity) == Gravity.TOP ? 0 : Gravity.place(Gravity.vertical(gravity), b - t - y - getPaddingBottom(), bottom - top) - top;
+            }
+        }
         for (int i = 0; i < getChildCount(); i++) {
             View v = getChildAt(i);
             LayoutParams p = (LayoutParams) v.getLayoutParams();
-            if (v.getVisibility() != GONE) v.layout(x + p.l, y + p.t, x + p.r, y + p.b);
+            int ox = still != 0 && v.getId() == still ? 0 : dx, oy = ox == dx ? dy : 0;
+            if (v.getVisibility() != GONE) v.layout(x + p.l + ox, y + p.t + oy, x + p.r + ox, y + p.b + oy);
         }
+    }
+
+    public int getBaseline() {
+        for (int i = 0; i < getChildCount(); i++) {
+            View v = getChildAt(i);
+            if (v.getVisibility() != GONE && v.getBaseline() >= 0) return getPaddingTop() + ((LayoutParams) v.getLayoutParams()).t + v.getBaseline();
+        }
+        return super.getBaseline();
+    }
+
+    public CharSequence getAccessibilityClassName() {
+        return "android.widget.RelativeLayout";
     }
 }

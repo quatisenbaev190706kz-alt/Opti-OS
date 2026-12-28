@@ -1,25 +1,31 @@
 package android.widget;
 
+import android.database.DataSetObservable;
 import android.database.DataSetObserver;
-import java.util.ArrayList;
+import android.view.View;
+import android.view.ViewGroup;
 
-public abstract class BaseAdapter implements ListAdapter {
-    private final ArrayList<DataSetObserver> observers = new ArrayList<DataSetObserver>();
+public abstract class BaseAdapter implements ListAdapter, SpinnerAdapter {
+    private final DataSetObservable observers = new DataSetObservable();
 
     public void registerDataSetObserver(DataSetObserver o) {
-        observers.add(o);
+        observers.registerObserver(o);
     }
 
     public void unregisterDataSetObserver(DataSetObserver o) {
-        observers.remove(o);
+        observers.unregisterObserver(o);
     }
 
     public void notifyDataSetChanged() {
-        for (DataSetObserver o : new ArrayList<DataSetObserver>(observers)) o.onChanged();
+        observers.notifyChanged();
     }
 
     public void notifyDataSetInvalidated() {
-        for (DataSetObserver o : new ArrayList<DataSetObserver>(observers)) o.onInvalidated();
+        observers.notifyInvalidated();
+    }
+
+    public View getDropDownView(int i, View old, ViewGroup parent) {
+        return getView(i, old, parent);
     }
 
     public boolean hasStableIds() {

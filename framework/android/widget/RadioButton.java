@@ -1,37 +1,31 @@
 package android.widget;
 
 import android.content.Context;
-import android.graphics.Canvas;
-import android.graphics.Paint;
 import android.util.AttributeSet;
-import opti.Theme;
 
 public class RadioButton extends CompoundButton {
     public RadioButton(Context c) {
-        super(c);
+        this(c, null);
     }
 
     public RadioButton(Context c, AttributeSet a) {
-        super(c, a);
+        this(c, a, android.R.attr.radioButtonStyle);
     }
 
-    public RadioButton(Context c, AttributeSet a, int style) {
-        super(c, a, style);
+    public RadioButton(Context c, AttributeSet a, int attr) {
+        this(c, a, attr, 0);
+    }
+
+    public RadioButton(Context c, AttributeSet a, int attr, int style) {
+        super(c, a, attr, style);
+        mark("opti_radio");
     }
 
     public void toggle() {
         if (!isChecked()) super.toggle();
     }
 
-    protected void onDraw(Canvas c) {
-        super.onDraw(c);
-        float d = Theme.dp(1), x = getPaddingLeft() + 12 * d, y = getHeight() / 2f;
-        Paint p = new Paint();
-        p.setStrokeWidth(2 * d);
-        p.setStyle(Paint.Style.STROKE);
-        p.setColor(isChecked() ? Theme.ACCENT : Theme.FAINT);
-        c.drawCircle(x, y, 9 * d, p);
-        p.setStyle(Paint.Style.FILL);
-        if (isChecked()) c.drawCircle(x, y, 5 * d, p);
+    public CharSequence getAccessibilityClassName() {
+        return "android.widget.RadioButton";
     }
 }

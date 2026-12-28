@@ -285,6 +285,11 @@ public abstract class ViewGroup extends View implements ViewParent, ViewManager 
     }
 
     public void addView(View v, int at, LayoutParams p) {
+        add(v, at, p);
+    }
+
+    /** Also for containers that do not let anybody else add views. */
+    private void add(View v, int at, LayoutParams p) {
         if (v == null) throw new IllegalArgumentException("Cannot add a null child view to a ViewGroup");
         if (v.parent != null) throw new IllegalStateException("The specified child already has a parent. You must call removeView() on the child's parent first.");
         v.setLayoutParams(checkLayoutParams(p) ? p : generateLayoutParams(p));
@@ -309,7 +314,7 @@ public abstract class ViewGroup extends View implements ViewParent, ViewManager 
 
     protected boolean addViewInLayout(View v, int at, LayoutParams p, boolean quiet) {
         v.parent = null;
-        addView(v, at, p);
+        add(v, at, p);
         return true;
     }
 
@@ -345,15 +350,16 @@ public abstract class ViewGroup extends View implements ViewParent, ViewManager 
     public void onViewRemoved(View v) {}
 
     public void removeViewInLayout(View v) {
-        removeView(v);
+        int i = children.indexOf(v);
+        if (i >= 0) take(i);
     }
 
     public void removeViewsInLayout(int from, int n) {
-        removeViews(from, n);
+        while (n-- > 0) take(from);
     }
 
     public void removeAllViewsInLayout() {
-        removeAllViews();
+        while (!children.isEmpty()) take(children.size() - 1);
     }
 
     public void updateViewLayout(View v, LayoutParams p) {
@@ -361,6 +367,10 @@ public abstract class ViewGroup extends View implements ViewParent, ViewManager 
     }
 
     public void removeViewAt(int i) {
+        take(i);
+    }
+
+    private void take(int i) {
         View v = children.remove(i);
         boolean shown = isAttachedToWindow();
         if (target == v) target = null;
@@ -542,7 +552,9 @@ public abstract class ViewGroup extends View implements ViewParent, ViewManager 
         return v != null ? v.dispatchKeyEvent(e) : isFocused() && super.dispatchKeyEvent(e);
     }
 
-    public void requestChildFocus(View v, View focused) {}
+    public void requestChildFocus(View v, View focused) {
+        if (parent != null) parent.requestChildFocus(this, focused);
+    }
     public void clearChildFocus(View v) {}
 
     public void clearFocus() {
