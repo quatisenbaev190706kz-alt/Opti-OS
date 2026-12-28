@@ -31,6 +31,8 @@ public final class Native {
     public static native float density();
     public static native boolean dark();
     public static native String language();
+    /** Whether the manifest has uses-permission for it. */
+    public static native boolean asksFor(String permission);
 
     // --- drawing into the current frame ---
     public static native void clip(float l, float t, float r, float b);

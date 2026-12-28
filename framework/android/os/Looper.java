@@ -4,7 +4,7 @@ import java.util.ArrayList;
 
 /** A queue of messages and the thread that handles them. The system runs the main one before each frame. */
 public final class Looper {
-    private static final Looper MAIN = new Looper(Thread.currentThread());
+    private static final Looper MAIN = new Looper(Thread.opti$main());
     private static final ThreadLocal<Looper> LOCAL = new ThreadLocal<Looper>();
     /** taken from the main queue by run(), not started yet */
     private static final ArrayList<Message> due = new ArrayList<Message>();

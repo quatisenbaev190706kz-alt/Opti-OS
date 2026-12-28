@@ -96,6 +96,12 @@ public class Collections {
         return unmodifiableSet(new HashSet<T>(0));
     }
 
+    public static <K, V> Map<K, V> singletonMap(K k, V v) {
+        HashMap<K, V> m = new HashMap<K, V>(1);
+        m.put(k, v);
+        return unmodifiableMap(m);
+    }
+
     public static <T> List<T> singletonList(T v) {
         return nCopies(1, v);
     }

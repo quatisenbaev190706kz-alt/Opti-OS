@@ -669,14 +669,19 @@ fn own() -> HashMap<&'static str, NativeFn> {
 
         "Lopti/Native;log(Ljava/lang/String;)V" => |vm, a| { 
             let s = vm.text(vm.stack[a])?;
-            for l in s.lines() {
-                if vm.host.console { println!("{l}") } else { optikit::log!("app: {l}") }
+            if vm.host.console {
+                println!("{s}");
+            } else {
+                s.lines().for_each(|l| optikit::log!("app: {l}"));
             }
             Ok(0)
         };
         "Lopti/Native;sleepUntil(J)V" => |vm, a| vm.sleep_until(wide(vm, a));
         "Lopti/Native;wait(Ljava/lang/Object;J)V" => |vm, a| vm.object_wait(vm.stack[a], wide(vm, a + 1));
         "Lopti/Native;holdsLock(Ljava/lang/Object;)Z" => |vm, a| Ok(vm.holds(vm.stack[a]) as u64);
+        "Lopti/Native;asksFor(Ljava/lang/String;)Z" => |vm, a| { let p = vm.text(vm.stack[a])?; Ok(vm.host.permissions.contains(&p) as u64) };
+        "Landroid/os/Process;myPid()I" => |_, _| Ok(std::process::id() as u64);
+        "Landroid/os/Process;myUid()I" => |_, _| Ok(unsafe { libc::getuid() } as u64);
         "Lopti/Native;wake()V" => |vm, _| { vm.host.wake = true; Ok(0) };
         "Lopti/Native;crash(Ljava/lang/Throwable;)V" => |vm, a| {
             let s = vm.describe(vm.stack[a]);

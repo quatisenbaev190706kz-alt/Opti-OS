@@ -1,0 +1,95 @@
+{"name":"Москва","temp":-3.5,"list":[1,2,"3",null,true,{"a":[]}],"big":12345678901,"none":null,"t":"true","e":1500,"o":{}}
+{
+  "name": "Москва",
+  "temp": -3.5,
+  "list": [
+    1,
+    2,
+    "3",
+    null,
+    true,
+    {
+      "a": []
+    }
+  ],
+  "big": 12345678901,
+  "none": null,
+  "t": "true",
+  "e": 1500,
+  "o": {}
+}
+8 ["name","temp","list","big","none","t","e","o"]
+Москва-3.5-3 12345678901 -539222987 true 1500 12345678901
+true true true false null <> x 7 NaN true -3 null 6
+1 2 3 truetrue true {"a":[]} 2.0 9 1-2-"3"-null-true-{"a":[]}
+JSONException: No value for nothing
+JSONException: No value for nothing
+JSONException: No value for nothing
+JSONException: Value Москва at name of type java.lang.String cannot be converted to int
+JSONException: Value Москва at name of type java.lang.String cannot be converted to JSONObject
+JSONException: Value Москва at name of type java.lang.String cannot be converted to boolean
+JSONException: Value null at none of type org.json.JSONObject$1 cannot be converted to int
+JSONException: Value null at none of type org.json.JSONObject$1 cannot be converted to JSONObject
+JSONException: Value null at none of type org.json.JSONObject$1 cannot be converted to boolean
+JSONException: Value [1,2,"3",null,true,{"a":[]}] at list of type org.json.JSONArray cannot be converted to int
+JSONException: Value [1,2,"3",null,true,{"a":[]}] at list of type org.json.JSONArray cannot be converted to JSONObject
+JSONException: Value [1,2,"3",null,true,{"a":[]}] at list of type org.json.JSONArray cannot be converted to boolean
+JSONException: Index 6 out of range [0..6)
+JSONException: Value 1 at 0 of type java.lang.Integer cannot be converted to JSONArray
+JSONException: Value null at 3 of type org.json.JSONObject$1 cannot be converted to double
+JSONException: End of input at character 0 of 
+JSONException: End of input at character 1 of {
+JSONException: Unterminated array at character 2 of [1
+JSONArray [1,null,2,null]
+JSONArray [null,null]
+JSONException: Expected literal value at character 7 of {"a":1,}
+JSONObject {"a":"b"}
+JSONObject {"a":1,"b":"c"}
+String nul
+Integer 31
+Integer 8
+Double Infinity
+Integer 0
+Long 9223372036854775807
+Double 9.223372036854776E18
+String П
+/q
+JSONException: Unterminated escape sequence at character 3 of "\u12"
+JSONException: Unterminated string at character 4 of "abc
+JSONArray [1,2]
+JSONException: Expected ':' after a at character 6 of {"a" 1}
+JSONException: Names must be strings, but 1 is of type java.lang.Integer at character 2 of {1:2}
+JSONException: Names must be strings, but null is of type org.json.JSONObject$1 at character 5 of {null:1}
+JSONException: Unterminated array at character 4 of [1 2]
+JSONException: Expected literal value at character 0 of /
+JSONObject {"a":{"b":{"c":[[[0]]]}}}
+Boolean true
+Double 1.1
+JSONArray [1]
+JSONException: Unterminated comment at character 2 of /* x
+{"i":1,"l":1099511627776,"d":0.1,"whole":5,"neg":-0,"s":"\"\\\/\b\f\n\r\t\u0001\u001f€😀","b":false,"n":null,"c":99,"f":1.5,"many":[1,"two",[3]]}
+false
+JSONException: Forbidden numeric value: NaN
+JSONException: Names must be non-null
+true
+[null,null,null,"far",true,1.5,2,{"k":"v"}] 8 [
+ null,
+ null,
+ null,
+ "far",
+ true,
+ 1.5,
+ 2,
+ {
+  "k": "v"
+ }
+]
+true []{}
+{"far":"far"} [1,null,false]
+{"i":1,"b":false} 1 null false
+"a\/b\"""" 3 1.0E20 1.25
+{"a":[1,2.5,true,null],"b":"x"}
+JSONException: Nesting problem
+JSONException: Nesting problem
+name temp list big none t e o 
+abc|:|d|ef|g|true| at character 11 of abc: def, 'g'

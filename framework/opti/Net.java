@@ -47,7 +47,7 @@ public final class Net {
     }
 
     private static void offMain() {
-        if (Host.width > 0 && android.os.Looper.getMainLooper().isCurrentThread()) {
+        if (Host.width > 0 && !android.os.StrictMode.opti$network() && android.os.Looper.getMainLooper().isCurrentThread()) {
             throw new android.os.NetworkOnMainThreadException();
         }
     }

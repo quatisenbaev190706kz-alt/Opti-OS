@@ -319,6 +319,7 @@ public final class Host {
                 case LAYOUT_INFLATER_SERVICE: return LayoutInflater.from(this);
                 case VIBRATOR_SERVICE: return new Vibrator();
                 case INPUT_METHOD_SERVICE: return new InputMethodManager();
+                case CONNECTIVITY_SERVICE: return new android.net.ConnectivityManager();
                 case WINDOW_SERVICE: return new Windows();
             }
             return null;

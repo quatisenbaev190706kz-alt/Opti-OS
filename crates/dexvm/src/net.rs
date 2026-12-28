@@ -317,6 +317,15 @@ fn answer(vm: &mut Vm, a: usize) -> R<u64> {
 /// service is gone.
 fn report(vm: &mut Vm, a: usize) -> R<u64> {
     let end = wide(vm, a + 1);
+    // On a desktop there is no opti-net: online, and nothing ever changes.
+    #[cfg(feature = "preview")]
+    if let Some(s @ Sock { stage: Stage::Failed, .. }) = sock(vm, a) {
+        if !std::mem::take(&mut s.text).is_empty() {
+            return Ok(vm.string("3\t1\teth0\t10.0.2.15/24\t10.0.2.2\t10.0.2.3\t") as u64);
+        }
+        let end = if end == 0 { now_ms() + 3_600_000 } else { end };
+        return if now_ms() < end { vm.wait_for(Wait::Until(end)) } else { Ok(0) };
+    }
     let Some(Sock { stage: Stage::Watching(c), .. }) = sock(vm, a) else { return Ok(vm.string("") as u64) };
     if !sys::poll_for(&[(c.0.as_raw_fd(), libc::POLLIN)], Some(0))[0] {
         if end != 0 && now_ms() >= end {

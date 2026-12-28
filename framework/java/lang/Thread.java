@@ -119,6 +119,10 @@ public class Thread implements Runnable {
         return isInterrupted(self());
     }
 
+    public static Thread opti$main() {
+        return MAIN;
+    }
+
     public final boolean isAlive() {
         return this == MAIN || started && !done;
     }

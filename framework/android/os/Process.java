@@ -8,6 +8,9 @@ public class Process {
     public static final void setThreadPriority(int p) {}
     public static final void setThreadPriority(int tid, int p) {}
 
+    public static final native int myPid();
+    public static final native int myUid();
+
     public static final int myTid() {
         return (int) Thread.currentThread().getId();
     }
