@@ -537,6 +537,11 @@ public abstract class ViewGroup extends View implements ViewParent, ViewManager 
         return null;
     }
 
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        View v = getFocusedChild();
+        return v != null ? v.dispatchKeyEvent(e) : isFocused() && super.dispatchKeyEvent(e);
+    }
+
     public void requestChildFocus(View v, View focused) {}
     public void clearChildFocus(View v) {}
 

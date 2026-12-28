@@ -52,7 +52,7 @@ public final class Attrs implements AttributeSet {
     }
 
     /** Attributes of apps have ids of ten digits, the system's are shorter. */
-    private String raw(String name) {
+    String raw(String name) {
         for (int i = from; i < from + n * 3; i += 3) if (v[i].equals(name) && v[i + 1].length() < 10) return v[i + 2];
         return style == null ? null : style.raw(name);
     }

@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 /// there on. Written by tools/public-ids.py.
 const PUBLIC: &str = include_str!("public.txt");
 /// Drawables for the attributes of the themes.
-const OWN: &str = "drawable 0108f000 opti_press opti_press_round opti_divider opti_up opti_check opti_radio opti_edit opti_button opti_card";
+const OWN: &str = "drawable 0108f000 opti_press opti_press_round opti_divider opti_up opti_check opti_radio opti_edit opti_button opti_card opti_dialog";
 
 struct Names {
     by_id: HashMap<u32, (&'static str, &'static str)>,
@@ -198,7 +198,7 @@ fn theme(n: &str) -> Attrs {
         ("windowFullscreen", yes(has("Fullscreen"))),
         ("windowIsFloating", yes(floats)),
         ("windowIsTranslucent", yes(clear || floats)),
-        ("windowBackground", if clear { color(0) } else if floats { drawable("opti_card") } else { attr("colorBackground") }),
+        ("windowBackground", if clear { color(0) } else if floats { drawable("opti_dialog") } else { attr("colorBackground") }),
         ("backgroundDimEnabled", yes(floats)),
         ("windowActionModeOverlay", yes(bare)),
         ("actionBarSize", dp(56)),

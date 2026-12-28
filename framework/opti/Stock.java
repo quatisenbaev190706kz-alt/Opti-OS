@@ -18,6 +18,7 @@ final class Stock {
         "star", "M12 2l3 6.9 7.5.7-5.7 5 1.7 7.4L12 18l-6.5 4 1.7-7.4-5.7-5 7.5-.7z",
         "close|clear|input_delete|missed", "M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12 19 17.6 17.6 19 12 13.4 6.4 19 5 17.6 10.6 12 5 6.4z",
         "opti_up", "M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z",
+        "opti_sub", "M9 6l6 6-6 6z",
         "arrow_down|input_get", "M7 10h10l-5 5z",
         "arrow_up", "M7 14h10l-5-5z",
         "delete", "M6 8h12l-1 13H7zM9 3h6l1 2h4v2H4V5h4z",
@@ -135,6 +136,8 @@ final class Stock {
                 return new Face(Face.BUTTON, t);
             case "opti_card":
                 return rounded(t.card, 16);
+            case "opti_dialog":
+                return new InsetDrawable(rounded(t.card, 20), Theme.px(16));
             case "alert_dark_frame":
             case "alert_light_frame":
             case "dialog_frame":

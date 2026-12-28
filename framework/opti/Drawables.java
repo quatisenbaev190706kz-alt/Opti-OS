@@ -97,6 +97,18 @@ public final class Drawables {
         return of(a.raw(name), a.theme);
     }
 
+    /** What a theme says; null if it says nothing. */
+    public static Drawable attr(android.content.Context c, int attr) {
+        int t = c.getTheme().opti$id();
+        String v = Native.themeAttr(t, attr);
+        return v == null ? null : of(v, t);
+    }
+
+    /** One of the system's own. */
+    public static Drawable stock(String name, Theme t) {
+        return Stock.make(name, t);
+    }
+
     private static boolean colour(String v) {
         return Attrs.is(v, "ci");
     }

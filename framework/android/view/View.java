@@ -392,7 +392,7 @@ public class View implements Drawable.Callback, KeyEvent.Callback, android.view.
     }
 
     public boolean hasWindowFocus() {
-        return Host.shows(getRootView());
+        return Host.isFront(getRootView());
     }
 
     public Display getDisplay() {
