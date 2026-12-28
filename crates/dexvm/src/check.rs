@@ -142,7 +142,7 @@ pub fn run(core: &str, path: &str, package: Option<&str>) -> Result<(), String> 
     }
     let package = match package {
         Some(p) => p.to_string(),
-        None => apk::manifest(&z, "ru")?.package,
+        None => apk::manifest(&z, &crate::res::Screen::default())?.package,
     };
     let prefix = format!("L{}/", package.replace('.', "/"));
     let mut wanted: BTreeMap<String, usize> = BTreeMap::new();

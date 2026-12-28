@@ -1,5 +1,7 @@
 //! Reading APKs: the ZIP container, binary XML, and the resource table.
 
+use crate::res::{Resources, Screen};
+use crate::stock;
 use std::collections::HashMap;
 
 pub type Res<T> = Result<T, String>;
@@ -52,6 +54,14 @@ impl Zip {
         self.files.contains_key(name)
     }
 
+    /// Names of the files and directories in a directory.
+    pub fn list(&self, dir: &str) -> Vec<String> {
+        let mut v: Vec<String> = self.files.keys().filter_map(|f| f.strip_prefix(dir)?.trim_start_matches('/').split('/').next()).map(String::from).collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
     pub fn read(&self, name: &str) -> Res<Vec<u8>> {
         let &(method, csize, size, o) = self.files.get(name).ok_or_else(|| format!("no {name} in the APK"))?;
         let start = o + 30 + u16_at(&self.data, o + 26)? as usize + u16_at(&self.data, o + 28)? as usize;
@@ -67,7 +77,7 @@ impl Zip {
     }
 }
 
-fn string_pool(b: &[u8], o: usize) -> Res<Vec<String>> {
+pub fn string_pool(b: &[u8], o: usize) -> Res<Vec<String>> {
     let count = u32_at(b, o + 8)? as usize;
     let utf8 = u32_at(b, o + 16)? & 0x100 != 0;
     let data = o + u32_at(b, o + 20)? as usize;
@@ -101,6 +111,29 @@ fn string_pool(b: &[u8], o: usize) -> Res<Vec<String>> {
     Ok(v)
 }
 
+/// Bold, links and the like: for a text, (tag, first and last char in UTF-16) of each part.
+pub type Spans = std::collections::HashMap<String, Vec<(String, u32, u32)>>;
+
+/// The marked up strings of a pool.
+pub fn spans(b: &[u8], o: usize, pool: &[String]) -> Res<Spans> {
+    let (count, at) = (u32_at(b, o + 12)? as usize, o + u32_at(b, o + 24)? as usize);
+    let index = o + u16_at(b, o + 2)? as usize + 4 * u32_at(b, o + 8)? as usize;
+    let mut out = Spans::new();
+    for i in 0..count.min(pool.len()) {
+        let mut p = at + u32_at(b, index + 4 * i)? as usize;
+        let mut v = Vec::new();
+        while u32_at(b, p)? != u32::MAX {
+            let tag = pool.get(u32_at(b, p)? as usize).cloned().unwrap_or_default();
+            v.push((tag, u32_at(b, p + 4)?, u32_at(b, p + 8)?));
+            p += 12;
+        }
+        if !v.is_empty() {
+            out.insert(pool[i].clone(), v);
+        }
+    }
+    Ok(out)
+}
+
 /// Typed value as both binary XML and the resource table store it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
@@ -111,20 +144,26 @@ pub enum Value {
 }
 
 impl Value {
-    fn read(b: &[u8], o: usize, pool: &[String]) -> Res<Value> {
-        let t = *b.get(o + 3).ok_or("truncated file")?;
-        let d = u32_at(b, o + 4)?;
-        Ok(match t {
+    pub fn read(b: &[u8], o: usize, pool: &[String]) -> Res<Value> {
+        Ok(Value::typed(*b.get(o + 3).ok_or("truncated file")?, u32_at(b, o + 4)?, pool))
+    }
+
+    pub fn typed(t: u8, d: u32, pool: &[String]) -> Value {
+        match t {
             1 | 7 => Value::Ref(d),
+            // An attribute of the theme that was known when the app was built.
+            8 => Value::Raw(2, d),
             3 => Value::Str(pool.get(d as usize).cloned().unwrap_or_default()),
             t => Value::Raw(t, d),
-        })
+        }
     }
 }
 
 #[derive(Debug)]
 pub struct Attr {
     pub name: String,
+    /// resource id of the name, 0 for `style`, `class` and the like
+    pub id: u32,
     pub value: Value,
 }
 
@@ -147,6 +186,8 @@ pub fn parse_xml(b: &[u8]) -> Res<Element> {
     }
     let mut o = u16_at(b, 2)? as usize;
     let mut pool = Vec::new();
+    // The ids of the first names in the pool.
+    let mut ids: Vec<u32> = Vec::new();
     let mut open: Vec<Element> = Vec::new();
     while o + 8 <= b.len() {
         let (typ, head, size) = (u16_at(b, o)?, u16_at(b, o + 2)? as usize, u32_at(b, o + 4)? as usize);
@@ -156,6 +197,7 @@ pub fn parse_xml(b: &[u8]) -> Res<Element> {
         let name = |o: usize| -> Res<String> { Ok(pool.get(u32_at(b, o)? as usize).cloned().unwrap_or_default()) };
         match typ {
             1 => pool = string_pool(b, o)?,
+            0x180 => ids = (head..size).step_by(4).map(|i| u32_at(b, o + i)).collect::<Res<_>>()?,
             0x102 => {
                 let e = o + head;
                 let start = e + u16_at(b, e + 8)? as usize;
@@ -163,12 +205,21 @@ pub fn parse_xml(b: &[u8]) -> Res<Element> {
                 let mut attrs = Vec::new();
                 for i in 0..u16_at(b, e + 12)? as usize {
                     let a = start + i * step;
+                    let id = ids.get(u32_at(b, a + 4)? as usize).copied().unwrap_or(0);
+                    // Some tools drop the names; the id is enough for the system's own.
+                    let name = Some(name(a + 4)?).filter(|n| !n.is_empty());
                     attrs.push(Attr {
-                        name: name(a + 4)?,
+                        name: name.or_else(|| stock::name(id).map(|n| n.1.to_string())).unwrap_or_default(),
+                        id,
                         value: Value::read(b, a + 12, &pool)?,
                     });
                 }
                 open.push(Element { name: name(e + 4)?, attrs, children: vec![] });
+            }
+            0x104 => {
+                let Some(e) = open.last_mut() else { break };
+                let value = Value::Str(name(o + head)?);
+                e.children.push(Element { name: "#text".into(), attrs: vec![Attr { name: "text".into(), id: 0, value }], children: vec![] });
             }
             0x103 => {
                 let e = open.pop().ok_or("damaged XML")?;
@@ -184,135 +235,6 @@ pub fn parse_xml(b: &[u8]) -> Res<Element> {
     Err("damaged XML".into())
 }
 
-/// resources.arsc: resource id -> values, one per configuration.
-#[derive(Default)]
-pub struct Resources {
-    /// id -> [(language, value)]
-    values: HashMap<u32, Vec<(String, Value)>>,
-    bags: HashMap<u32, Vec<(String, Bag)>>,
-}
-
-/// A style, an array or plurals.
-pub struct Bag {
-    pub parent: u32,
-    /// (attribute id or index, value)
-    pub items: Vec<(u32, Value)>,
-}
-
-fn choose<'a, T>(v: &'a [(String, T)], lang: &str) -> Option<&'a T> {
-    v.iter().find(|v| v.0 == lang).or_else(|| v.iter().find(|v| v.0.is_empty())).or(v.first()).map(|v| &v.1)
-}
-
-impl Resources {
-    pub fn parse(b: &[u8]) -> Res<Resources> {
-        let mut r = Resources::default();
-        let mut o = u16_at(b, 2)? as usize;
-        let mut pool = Vec::new();
-        while o + 8 <= b.len() {
-            let (typ, head, size) = (u16_at(b, o)?, u16_at(b, o + 2)? as usize, u32_at(b, o + 4)? as usize);
-            if size < 8 {
-                return Err("damaged resource table".into());
-            }
-            match typ {
-                1 => pool = string_pool(b, o)?,
-                0x200 => {
-                    let pkg = u32_at(b, o + 8)?;
-                    let types = string_pool(b, o + u32_at(b, o + 268)? as usize)?;
-                    let (mut p, end) = (o + head, o + size);
-                    while p + 8 <= end {
-                        let n = u32_at(b, p + 4)? as usize;
-                        if n < 8 {
-                            return Err("damaged resource table".into());
-                        }
-                        // Ids are only names; their values mean nothing.
-                        let typ = *b.get(p + 8).ok_or("truncated file")? as usize;
-                        let ids = types.get(typ.wrapping_sub(1)).is_some_and(|t| t == "id");
-                        if u16_at(b, p)? == 0x201 && !ids {
-                            r.table(b, p, pkg, &pool)?;
-                        }
-                        p += n;
-                    }
-                }
-                _ => {}
-            }
-            o += size;
-        }
-        Ok(r)
-    }
-
-    fn table(&mut self, b: &[u8], p: usize, pkg: u32, pool: &[String]) -> Res<()> {
-        let typ = *b.get(p + 8).ok_or("truncated file")? as u32;
-        let sparse = *b.get(p + 9).ok_or("truncated file")? & 1 != 0;
-        let count = u32_at(b, p + 12)? as usize;
-        let start = p + u32_at(b, p + 16)? as usize;
-        let l = b.get(p + 28..p + 30).ok_or("truncated file")?; // config.language
-        let lang = if l[0] == 0 { String::new() } else { String::from_utf8_lossy(l).into_owned() };
-        let idx = p + u16_at(b, p + 2)? as usize;
-        for i in 0..count {
-            let v = u32_at(b, idx + 4 * i)?;
-            let (entry, off) = if sparse { (v & 0xffff, (v >> 16) * 4) } else { (i as u32, v) };
-            if off == u32::MAX {
-                continue;
-            }
-            let e = start + off as usize;
-            let id = pkg << 24 | typ << 16 | entry;
-            let body = e + u16_at(b, e)? as usize;
-            if u16_at(b, e + 2)? & 1 != 0 {
-                let items = (0..u32_at(b, e + 12)? as usize)
-                    .map(|i| Ok((u32_at(b, body + 12 * i)?, Value::read(b, body + 12 * i + 4, pool)?)))
-                    .collect::<Res<_>>()?;
-                let bag = Bag { parent: u32_at(b, e + 8)?, items };
-                self.bags.entry(id).or_default().push((lang.clone(), bag));
-                continue;
-            }
-            let val = Value::read(b, body, pool)?;
-            self.values.entry(id).or_default().push((lang.clone(), val));
-        }
-        Ok(())
-    }
-
-    /// Follows references; prefers `lang`, then the default configuration.
-    pub fn get(&self, mut id: u32, lang: &str) -> Option<&Value> {
-        for _ in 0..8 {
-            match choose(self.values.get(&id)?, lang)? {
-                Value::Ref(n) if *n != 0 => id = *n,
-                v => return Some(v),
-            }
-        }
-        None
-    }
-
-    pub fn bag(&self, id: u32, lang: &str) -> Option<&Bag> {
-        choose(self.bags.get(&id)?, lang)
-    }
-
-    /// Attributes of a style and the styles it extends, the nearest first.
-    pub fn style(&self, mut id: u32, lang: &str) -> Vec<&(u32, Value)> {
-        let mut out: Vec<&(u32, Value)> = Vec::new();
-        for _ in 0..32 {
-            let Some(b) = self.bag(id, lang) else { break };
-            for i in &b.items {
-                if !out.iter().any(|o| o.0 == i.0) {
-                    out.push(i);
-                }
-            }
-            id = b.parent;
-        }
-        out
-    }
-
-    pub fn string(&self, v: &Value, lang: &str) -> Option<String> {
-        match v {
-            Value::Str(s) => Some(s.clone()),
-            Value::Ref(id) => match self.get(*id, lang)? {
-                Value::Str(s) => Some(s.clone()),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-}
-
 pub struct Manifest {
     pub package: String,
     pub label: String,
@@ -323,12 +245,14 @@ pub struct Manifest {
     pub theme: u32,
     /// what the app asks for with uses-permission
     pub permissions: Vec<String>,
+    /// everything else, for the PackageManager
+    pub xml: Element,
 }
 
-pub fn manifest(z: &Zip, lang: &str) -> Res<Manifest> {
+pub fn manifest(z: &Zip, screen: &Screen) -> Res<Manifest> {
     let x = parse_xml(&z.read("AndroidManifest.xml")?)?;
     let res = if z.has("resources.arsc") { Resources::parse(&z.read("resources.arsc")?)? } else { Resources::default() };
-    let text = |v: Option<&Value>| v.and_then(|v| res.string(v, lang));
+    let text = |v: Option<&Value>| v.and_then(|v| res.string(v, screen));
     let package = text(x.attr("package")).ok_or("no package name")?;
     let app = x.children.iter().find(|e| e.name == "application").ok_or("no application in the manifest")?;
     let names = |e: &Element, tag: &str, want: &str| {
@@ -360,5 +284,5 @@ pub fn manifest(z: &Zip, lang: &str) -> Res<Manifest> {
     };
     let asks = x.children.iter().filter(|e| e.name == "uses-permission");
     let permissions = asks.filter_map(|e| text(e.attr("name"))).collect();
-    Ok(Manifest { permissions, package, label, activity, application, theme })
+    Ok(Manifest { permissions, package, label, activity, application, theme, xml: x })
 }

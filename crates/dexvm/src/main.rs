@@ -10,11 +10,12 @@
 //! what the app would miss, see check.rs.
 
 mod apk;
-mod attrs;
 #[cfg(feature = "preview")]
 mod check;
 mod dex;
+mod files;
 mod host;
+mod images;
 mod interp;
 mod native;
 mod net;
@@ -22,6 +23,8 @@ mod streams;
 mod threads;
 #[cfg(feature = "preview")]
 mod preview;
+mod res;
+mod stock;
 mod vm;
 
 use std::io::Read;
@@ -33,7 +36,7 @@ fn inspect() -> Result<(), String> {
     if !z.has("classes.dex") {
         return Err("the APK contains no code".into());
     }
-    let m = apk::manifest(&z, "ru")?;
+    let m = apk::manifest(&z, &res::Screen::default())?;
     let net = m.permissions.iter().any(|p| p == "android.permission.INTERNET");
     println!("{}\n{}\n{}\n{}", m.package, m.label.replace(['\n', '\t'], " "), m.activity, if net { "1" } else { "-" });
     Ok(())
@@ -44,7 +47,7 @@ fn exec(core: &str, app: &str, class: &str) -> Result<(), String> {
     let rd = |p: &str| std::fs::read(p).map_err(|e| format!("{p}: {e}"));
     let mut vm = vm::load(rd(core)?, vec![rd(app)?])?;
     vm.host.console = true;
-    vm.host.lang = "en".into();
+    vm.host.screen.lang = "en".into();
     vm.host.dens = 2.0;
     vm.begin();
     let r = vm.call_static(&format!("L{class};"), "test", "()V", &[]);

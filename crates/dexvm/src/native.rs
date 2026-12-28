@@ -1,8 +1,9 @@
 //! Methods the framework declares `native`: strings, numbers, reflection
 //! basics, and the bridge to the screen (`opti.Native`).
 
-use crate::attrs;
-use crate::apk::{parse_xml, Element, Resources, Value, Zip};
+use crate::apk::{parse_xml, Element, Value, Zip};
+use crate::res::{Resources, Screen, Style};
+use crate::stock;
 use crate::vm::{pretty, Body, Ref, Vm, R};
 use optikit::geom::Rect;
 use optikit::raster::Outline;
@@ -16,8 +17,8 @@ pub type NativeFn = fn(&mut Vm, usize) -> R<u64>;
 #[derive(Default)]
 pub struct Host {
     pub dens: f32,
-    pub dark: bool,
-    pub lang: String,
+    /// language, brightness and size, as resources are chosen by them
+    pub screen: Screen,
     /// minutes east of Greenwich
     pub utc_offset: i32,
     pub cmds: Vec<Cmd>,
@@ -28,18 +29,26 @@ pub struct Host {
     pub zip: Option<Zip>,
     pub res: Resources,
     pub package: String,
+    /// style of the app, 0 if it does not say
     pub theme: u32,
+    /// What each theme in use says; the first is empty.
+    pub themes: Vec<Style>,
+    theme_ids: HashMap<(u32, u32, bool), u32>,
+    /// The manifest, for opti.Packages.
+    pub manifest: Option<Element>,
     pub application: Option<String>,
     pub permissions: Vec<String>,
     pub net: crate::net::Net,
     pub inflaters: HashMap<Ref, crate::streams::Inflater>,
+    pub images: crate::images::Images,
+    pub files: crate::files::Files,
     /// The main thread has something to do: look at it before sleeping.
     pub wake: bool,
     /// What the app logs goes to standard output, not to the kernel log.
     pub console: bool,
 }
 
-const STYLES: [Font; 4] = [Font::Regular, Font::Bold, Font::Light, Font::Mono];
+pub const STYLES: [Font; 4] = [Font::Regular, Font::Bold, Font::Light, Font::Mono];
 
 fn f(vm: &Vm, i: usize) -> f32 {
     f32::from_bits(vm.stack[i])
@@ -224,7 +233,7 @@ fn class_name(vm: &mut Vm, a: usize) -> R<u64> {
     Ok(vm.string(&n) as u64)
 }
 
-fn strings(vm: &mut Vm, v: &[String]) -> R<u64> {
+pub fn strings(vm: &mut Vm, v: &[String]) -> R<u64> {
     let c = vm.class("[Ljava/lang/String;")?;
     let arr = vm.new_array(c, v.len() as i32)?;
     for (i, s) in v.iter().enumerate() {
@@ -248,74 +257,152 @@ fn dimension(v: u32, dens: f32) -> f32 {
     }
 }
 
-/// Text form of a value for the Java side: a type letter, a colon, the value.
+/// Text form of a value for the Java side: a type letter, the resource it
+/// comes from if any, a colon, the value.
 fn encode(h: &Host, v: &Value) -> String {
-    let v = match v {
-        Value::Ref(id) => h.res.get(*id, &h.lang).filter(|v| !matches!(v, Value::Str(s) if s.ends_with(".xml"))).unwrap_or(v),
-        v => v,
+    let (from, v) = match v {
+        Value::Ref(id) => {
+            let file = |v: &Value| matches!(v, Value::Str(p) if h.zip.as_ref().is_some_and(|z| z.has(p)));
+            match h.res.get(*id, &h.screen).filter(|v| !file(v)) {
+                Some(v) => (id.to_string(), v),
+                None => return format!("r:{}", *id as i32),
+            }
+        }
+        v => (String::new(), v.clone()),
     };
     match v {
-        Value::Ref(id) => format!("r:{}", *id as i32),
-        Value::Str(s) => format!("s:{s}"),
-        Value::Raw(5, d) => format!("d:{}", dimension(*d, h.dens)),
-        Value::Raw(4, d) => format!("f:{}", f32::from_bits(*d)),
-        Value::Raw(0x12, d) => format!("b:{}", (*d != 0) as u8),
-        Value::Raw(0x1c..=0x1f, d) => format!("c:{}", *d as i32),
-        Value::Raw(_, d) => format!("i:{}", *d as i32),
+        Value::Ref(id) => format!("r:{}", id as i32),
+        Value::Str(s) => format!("s{from}:{s}"),
+        Value::Raw(5, d) => format!("d{from}:{}", dimension(d, h.dens)),
+        Value::Raw(4, d) => format!("f{from}:{}", f32::from_bits(d)),
+        // Of the thing itself or, 1 more, of what is around it.
+        Value::Raw(6, d) => format!("p{from}:{}", fraction(d)),
+        Value::Raw(0x12, d) => format!("b{from}:{}", (d != 0) as u8),
+        Value::Raw(0x1c..=0x1f, d) => format!("c{from}:{}", d as i32),
+        Value::Raw(2, d) => format!("a:{}", d as i32),
+        Value::Raw(_, d) => format!("i{from}:{}", d as i32),
     }
+}
+
+fn fraction(d: u32) -> f32 {
+    let m = (d & 0xffffff00) as i32 as f32 * [1.0 / 256.0, 1.0 / 32768.0, 1.0 / 8388608.0, 1.0 / 2147483648.0][(d >> 4 & 3) as usize];
+    m + if d & 15 == 1 { 1000.0 } else { 0.0 }
 }
 
 /// Attributes that point into the theme (?attr/name) get their value from
 /// there; None if it does not say.
-fn themed<'a>(h: &'a Host, v: &'a Value) -> Option<&'a Value> {
-    match v {
-        Value::Raw(2, id) => h.res.style(h.theme, &h.lang).into_iter().find(|i| i.0 == *id).map(|i| &i.1),
-        v => Some(v),
+fn themed(h: &Host, theme: usize, v: &Value) -> Option<Value> {
+    let mut v = v.clone();
+    for _ in 0..16 {
+        let Value::Raw(2, id) = v else { return Some(v) };
+        v = h.themes.get(theme)?.get(&id)?.clone();
     }
-    .filter(|v| !matches!(v, Value::Raw(2, _)))
+    None
 }
 
-fn flatten(h: &Host, e: &Element, out: &mut Vec<String>) {
-    let mut attrs: Vec<(&str, &Value)> = e.attrs.iter().filter_map(|a| Some((a.name.as_str(), themed(h, &a.value)?))).collect();
-    if let Some((_, Value::Ref(id))) = attrs.iter().find(|a| a.0 == "style") {
-        for (id, v) in h.res.style(*id, &h.lang) {
-            let (Some(n), Some(v)) = (attrs::name(*id), themed(h, v)) else { continue };
-            if !attrs.iter().any(|a| a.0 == n) {
-                attrs.push((n, v));
+/// Name of an attribute: the system's own, or "" for one of the app.
+fn attr_name(id: u32) -> &'static str {
+    stock::name(id).map_or("", |n| n.1)
+}
+
+fn flatten(h: &Host, theme: usize, e: &Element, out: &mut Vec<String>) {
+    let mut attrs: Vec<(&str, u32, Value)> = e.attrs.iter().filter_map(|a| Some((a.name.as_str(), a.id, themed(h, theme, &a.value)?))).collect();
+    if let Some((_, _, Value::Ref(id))) = attrs.iter().find(|a| a.0 == "style" && a.1 == 0) {
+        for (id, v) in &h.res.style(*id, &h.screen) {
+            let Some(v) = themed(h, theme, v) else { continue };
+            if !attrs.iter().any(|a| a.1 == *id) {
+                attrs.push((attr_name(*id), *id, v));
             }
         }
     }
     out.extend(["<".into(), e.name.clone(), attrs.len().to_string()]);
-    for (n, v) in attrs {
-        out.extend([n.to_string(), encode(h, v)]);
+    for (n, id, v) in attrs {
+        out.extend([n.to_string(), id.to_string(), encode(h, &v)]);
     }
-    e.children.iter().for_each(|c| flatten(h, c, out));
+    e.children.iter().for_each(|c| flatten(h, theme, c, out));
     out.push(">".into());
 }
 
 /// Compiled XML resource as a flat token list, null if there is none.
 fn xml(vm: &mut Vm, a: usize) -> R<u64> {
     let h = &vm.host;
-    let path = match h.res.get(vm.stack[a], &h.lang) {
-        Some(Value::Str(s)) if s.ends_with(".xml") => s.clone(),
-        _ => return Ok(0),
-    };
-    let parsed = h.zip.as_ref().ok_or("no APK".to_string()).and_then(|z| parse_xml(&z.read(&path)?));
-    match parsed {
+    let Some(z) = &h.zip else { return Ok(0) };
+    let Some((path, _)) = h.res.file(vm.stack[a], &h.screen, z) else { return Ok(0) };
+    let b = z.read(&path);
+    if !b.as_ref().is_ok_and(|b| b.starts_with(&[3, 0])) {
+        return Ok(0);
+    }
+    match b.and_then(|b| parse_xml(&b)) {
         Ok(e) => {
             let mut v = Vec::new();
-            flatten(h, &e, &mut v);
+            flatten(h, vm.stack[a + 1] as usize, &e, &mut v);
             strings(vm, &v)
         }
         Err(e) => Err(vm.throw("Ljava/lang/RuntimeException;", &format!("{path}: {e}"))),
     }
 }
 
+/// A theme with a style on top, or under it: the number of the new one.
+fn theme(vm: &mut Vm, a: usize) -> R<u64> {
+    let (base, id, force) = (vm.stack[a], vm.stack[a + 1], vm.stack[a + 2] != 0);
+    let h = &mut vm.host;
+    if h.themes.is_empty() {
+        h.themes.push(Style::new());
+    }
+    if let Some(t) = h.theme_ids.get(&(base, id, force)) {
+        return Ok(*t as u64);
+    }
+    let mut t = h.themes[base as usize].clone();
+    for (k, v) in h.res.style(id, &h.screen) {
+        if force {
+            t.insert(k, v);
+        } else {
+            t.entry(k).or_insert(v);
+        }
+    }
+    let n = h.themes.len() as u32;
+    h.themes.push(t);
+    h.theme_ids.insert((base, id, force), n);
+    Ok(n as u64)
+}
+
+/// What a theme says about an attribute, or null.
+fn theme_attr(vm: &mut Vm, a: usize) -> R<u64> {
+    let v = themed(&vm.host, vm.stack[a] as usize, &Value::Raw(2, vm.stack[a + 1]));
+    match v {
+        Some(v) => {
+            let s = encode(&vm.host, &v);
+            Ok(vm.string(&s) as u64)
+        }
+        None => Ok(0),
+    }
+}
+
+/// Name, id and value of everything said by the style that a theme has for
+/// an attribute, and by a style given directly. Null if that is nothing.
+fn styled(vm: &mut Vm, a: usize) -> R<u64> {
+    let (theme, attr, id) = (vm.stack[a] as usize, vm.stack[a + 1], vm.stack[a + 2]);
+    let h = &vm.host;
+    let mut s = Style::new();
+    if let (true, Some(Value::Ref(r))) = (attr != 0, themed(h, theme, &Value::Raw(2, attr))) {
+        s = h.res.style(r, &h.screen);
+    }
+    if s.is_empty() && id != 0 {
+        s = h.res.style(id, &h.screen);
+    }
+    let v: Vec<String> = s
+        .iter()
+        .filter_map(|(k, v)| Some([attr_name(*k).to_string(), k.to_string(), encode(h, &themed(h, theme, v)?)]))
+        .flatten()
+        .collect();
+    if v.is_empty() { Ok(0) } else { strings(vm, &v) }
+}
+
 fn resource(vm: &mut Vm, a: usize) -> R<u64> {
     let h = &vm.host;
-    match h.res.get(vm.stack[a], &h.lang) {
+    match h.res.get(vm.stack[a], &h.screen) {
         Some(v) => {
-            let s = encode(h, v);
+            let s = encode(h, &v);
             Ok(vm.string(&s) as u64)
         }
         None => Ok(0),
@@ -325,12 +412,16 @@ fn resource(vm: &mut Vm, a: usize) -> R<u64> {
 /// The items of an array or of plurals: index (or quantity) and value in turn.
 fn array(vm: &mut Vm, a: usize) -> R<u64> {
     let h = &vm.host;
-    let Some(b) = h.res.bag(vm.stack[a], &h.lang) else { return Ok(0) };
+    let Some(b) = h.res.bag(vm.stack[a], &h.screen) else { return Ok(0) };
     let v: Vec<String> = b.items.iter().flat_map(|i| [(i.0 & 0xffffff).to_string(), encode(h, &i.1)]).collect();
     strings(vm, &v)
 }
 
-fn draw(vm: &mut Vm, op: Op) -> R<u64> {
+pub fn draw(vm: &mut Vm, op: Op) -> R<u64> {
+    if !vm.host.images.plain() {
+        crate::images::draw(vm, op);
+        return Ok(0);
+    }
     let c = Cmd { clip: vm.host.clip, op };
     if !c.bounds().is_empty() {
         vm.host.cmds.push(c);
@@ -449,6 +540,8 @@ pub fn table() -> HashMap<&'static str, NativeFn> {
     let mut t = own();
     t.extend(crate::net::table());
     t.extend(crate::streams::table());
+    t.extend(crate::images::table());
+    t.extend(crate::files::table());
     t
 }
 
@@ -717,8 +810,8 @@ fn own() -> HashMap<&'static str, NativeFn> {
             None => Ok(0),
         };
         "Lopti/Native;density()F" => |vm, _| bits(vm.host.dens);
-        "Lopti/Native;dark()Z" => |vm, _| Ok(vm.host.dark as u64);
-        "Lopti/Native;language()Ljava/lang/String;" => |vm, _| { let l = vm.host.lang.clone(); Ok(vm.string(&l) as u64) };
+        "Lopti/Native;dark()Z" => |vm, _| Ok(vm.host.screen.dark as u64);
+        "Lopti/Native;language()Ljava/lang/String;" => |vm, _| { let l = vm.host.screen.lang.clone(); Ok(vm.string(&l) as u64) };
         "Lopti/Native;clip(FFFF)V" => |vm, a| {
             let (l, t) = (f(vm, a).round() as i32, f(vm, a + 1).round() as i32);
             vm.host.clip = Rect::new(l, t, f(vm, a + 2).round() as i32 - l, f(vm, a + 3).round() as i32 - t);
@@ -746,7 +839,56 @@ fn own() -> HashMap<&'static str, NativeFn> {
         "Lopti/Native;finish()V" => |vm, _| { vm.host.finished = true; Ok(0) };
         "Lopti/Native;keyboard(Z)V" => |vm, a| { vm.host.keyboard = vm.stack[a] != 0; Ok(0) };
         "Lopti/Native;resource(I)Ljava/lang/String;" => resource;
-        "Lopti/Native;xml(I)[Ljava/lang/String;" => xml;
+        "Lopti/Native;xml(II)[Ljava/lang/String;" => xml;
+        "Lopti/Native;theme(IIZ)I" => theme;
+        "Lopti/Native;themeAttr(II)Ljava/lang/String;" => theme_attr;
+        "Lopti/Native;styled(III)[Ljava/lang/String;" => styled;
+        "Lopti/Native;manifest()[Ljava/lang/String;" => |vm, _| {
+            let mut v = Vec::new();
+            if let Some(m) = &vm.host.manifest {
+                flatten(&vm.host, 0, m, &mut v);
+            }
+            strings(vm, &v)
+        };
+        "Lopti/Native;resourceName(I)Ljava/lang/String;" => |vm, a| match vm.host.res.name(vm.stack[a]) {
+            Some(n) => Ok(vm.string(&n) as u64),
+            None => Ok(0),
+        };
+        "Lopti/Native;resourceId(Ljava/lang/String;Ljava/lang/String;)I" => |vm, a| {
+            let (n, t) = (vm.text(vm.stack[a])?, vm.text(vm.stack[a + 1])?);
+            Ok(vm.host.res.id(&t, &n).unwrap_or(0) as u64)
+        };
+        "Lopti/Native;appTheme()I" => |vm, _| Ok(vm.host.theme as u64);
+        "Lopti/Native;file(I)Ljava/lang/String;" => |vm, a| {
+            let h = &vm.host;
+            let f = h.zip.as_ref().and_then(|z| h.res.file(vm.stack[a], &h.screen, z));
+            match f {
+                Some((p, _)) => Ok(vm.string(&p) as u64),
+                None => Ok(0),
+            }
+        };
+        "Lopti/Native;spans(Ljava/lang/String;)[Ljava/lang/String;" => |vm, a| {
+            let s = vm.text(vm.stack[a])?;
+            let Some(v) = vm.host.res.spans.get(&s) else { return Ok(0) };
+            let v: Vec<String> = v.iter().flat_map(|v| [v.0.clone(), v.1.to_string(), (v.2 + 1).to_string()]).collect();
+            strings(vm, &v)
+        };
+        "Lopti/Native;fileDensity(I)I" => |vm, a| {
+            let h = &vm.host;
+            let f = h.zip.as_ref().and_then(|z| h.res.file(vm.stack[a], &h.screen, z));
+            Ok(f.map_or(0, |f| f.1) as u64)
+        };
+        "Lopti/Native;zipRead(Ljava/lang/String;)[B" => |vm, a| {
+            let n = vm.text(vm.stack[a])?;
+            let Some(b) = vm.host.zip.as_ref().and_then(|z| z.read(&n).ok()) else { return Ok(0) };
+            let c = vm.class("[B")?;
+            Ok(vm.alloc(c, Body::Bytes(b.into_iter().map(|v| v as i8).collect())) as u64)
+        };
+        "Lopti/Native;zipList(Ljava/lang/String;)[Ljava/lang/String;" => |vm, a| {
+            let n = vm.text(vm.stack[a])?;
+            let v = vm.host.zip.as_ref().map_or(vec![], |z| z.list(&n));
+            strings(vm, &v)
+        };
         "Lopti/Native;readFile(Ljava/lang/String;)Ljava/lang/String;" => |vm, a| {
             let n = file_name(vm, a)?;
             match std::fs::read_to_string(n) {

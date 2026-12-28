@@ -210,4 +210,149 @@ public class Collections {
     public static <T> Set<T> synchronizedSet(Set<T> s) {
         return s;
     }
+
+    public static <T> Enumeration<T> enumeration(Collection<T> c) {
+        final Iterator<T> i = c.iterator();
+        return new Enumeration<T>() {
+            public boolean hasMoreElements() {
+                return i.hasNext();
+            }
+
+            public T nextElement() {
+                return i.next();
+            }
+        };
+    }
+
+    public static <T> Enumeration<T> emptyEnumeration() {
+        return enumeration(Collections.<T>emptyList());
+    }
+
+    public static <T> Iterator<T> emptyIterator() {
+        return Collections.<T>emptyList().iterator();
+    }
+
+    public static <T> ArrayList<T> list(Enumeration<T> e) {
+        ArrayList<T> l = new ArrayList<T>();
+        while (e.hasMoreElements()) l.add(e.nextElement());
+        return l;
+    }
+
+    @SuppressWarnings("rawtypes")
+    public static final List EMPTY_LIST = emptyList();
+    @SuppressWarnings("rawtypes")
+    public static final Map EMPTY_MAP = emptyMap();
+    @SuppressWarnings("rawtypes")
+    public static final Set EMPTY_SET = emptySet();
+
+    public static <T> int binarySearch(List<? extends Comparable<? super T>> l, T v) {
+        int a = 0, b = l.size() - 1;
+        while (a <= b) {
+            int m = (a + b) >>> 1, c = l.get(m).compareTo(v);
+            if (c == 0) return m;
+            if (c < 0) a = m + 1;
+            else b = m - 1;
+        }
+        return -a - 1;
+    }
+
+    public static <T> int binarySearch(List<? extends T> l, T v, Comparator<? super T> c) {
+        int a = 0, b = l.size() - 1;
+        while (a <= b) {
+            int m = (a + b) >>> 1, d = c == null ? compare(l.get(m), v) : c.compare(l.get(m), v);
+            if (d == 0) return m;
+            if (d < 0) a = m + 1;
+            else b = m - 1;
+        }
+        return -a - 1;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static int compare(Object a, Object b) {
+        return ((Comparable<Object>) a).compareTo(b);
+    }
+
+    public static void rotate(List<?> l, int by) {
+        rotate0(l, by);
+    }
+
+    private static <T> void rotate0(List<T> l, int by) {
+        int n = l.size();
+        if (n == 0) return;
+        ArrayList<T> old = new ArrayList<T>(l);
+        for (int i = 0; i < n; i++) l.set(((i + by) % n + n) % n, old.get(i));
+    }
+
+    public static <T> void copy(List<? super T> to, List<? extends T> from) {
+        if (from.size() > to.size()) throw new IndexOutOfBoundsException("Source does not fit in dest");
+        for (int i = 0; i < from.size(); i++) to.set(i, from.get(i));
+    }
+
+    public static boolean disjoint(Collection<?> a, Collection<?> b) {
+        for (Object o : a) if (b.contains(o)) return false;
+        return true;
+    }
+
+    public static <T> boolean replaceAll(List<T> l, T a, T b) {
+        boolean any = false;
+        for (int i = 0; i < l.size(); i++) {
+            if (!(a == null ? l.get(i) == null : a.equals(l.get(i)))) continue;
+            l.set(i, b);
+            any = true;
+        }
+        return any;
+    }
+
+    public static int indexOfSubList(List<?> l, List<?> s) {
+        for (int i = 0; i + s.size() <= l.size(); i++) if (l.subList(i, i + s.size()).equals(s)) return i;
+        return -1;
+    }
+
+    public static <T> Set<T> newSetFromMap(final Map<T, Boolean> m) {
+        return new AbstractSet<T>() {
+            public Iterator<T> iterator() {
+                return m.keySet().iterator();
+            }
+
+            public int size() {
+                return m.size();
+            }
+
+            public boolean contains(Object o) {
+                return m.containsKey(o);
+            }
+
+            public boolean add(T v) {
+                return m.put(v, Boolean.TRUE) == null;
+            }
+
+            public boolean remove(Object o) {
+                return m.remove(o) != null;
+            }
+
+            public void clear() {
+                m.clear();
+            }
+        };
+    }
+
+    public static <T> Collection<T> synchronizedCollection(Collection<T> c) {
+        return c;
+    }
+
+    public static <K, V> SortedMap<K, V> synchronizedSortedMap(SortedMap<K, V> m) {
+        return m;
+    }
+
+    public static <T> SortedSet<T> synchronizedSortedSet(SortedSet<T> s) {
+        return s;
+    }
+
+    public static <T> SortedSet<T> unmodifiableSortedSet(SortedSet<T> s) {
+        return s;
+    }
+
+    public static <K, V> SortedMap<K, V> unmodifiableSortedMap(SortedMap<K, ? extends V> m) {
+        return new TreeMap<K, V>(m);
+    }
 }

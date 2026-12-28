@@ -31,6 +31,18 @@ public class Paint {
     private Align align = Align.LEFT;
     private boolean fakeBold;
     private int flags;
+    private float scaleX = 1, skewX, miter = 4, letterSpacing;
+    private Shader shader;
+    private ColorFilter filter;
+    private Xfermode xfermode;
+    private MaskFilter mask;
+    private PathEffect effect;
+    private java.util.Locale locale = java.util.Locale.getDefault();
+    float shadowRadius, shadowDx, shadowDy;
+    int shadowColor;
+
+    public static final int FAKE_BOLD_TEXT_FLAG = 32, LINEAR_TEXT_FLAG = 64, SUBPIXEL_TEXT_FLAG = 128, DEV_KERN_TEXT_FLAG = 256, EMBEDDED_BITMAP_TEXT_FLAG = 1024;
+    public static final int HINTING_OFF = 0, HINTING_ON = 1;
 
     public Paint() {}
 
@@ -53,6 +65,218 @@ public class Paint {
         align = p.align;
         fakeBold = p.fakeBold;
         flags = p.flags;
+        scaleX = p.scaleX;
+        skewX = p.skewX;
+        miter = p.miter;
+        letterSpacing = p.letterSpacing;
+        shader = p.shader;
+        filter = p.filter;
+        xfermode = p.xfermode;
+        mask = p.mask;
+        effect = p.effect;
+        shadowRadius = p.shadowRadius;
+        shadowDx = p.shadowDx;
+        shadowDy = p.shadowDy;
+        shadowColor = p.shadowColor;
+    }
+
+    public Shader getShader() {
+        return shader;
+    }
+
+    public Shader setShader(Shader s) {
+        return shader = s;
+    }
+
+    public ColorFilter getColorFilter() {
+        return filter;
+    }
+
+    public ColorFilter setColorFilter(ColorFilter f) {
+        return filter = f;
+    }
+
+    public Xfermode getXfermode() {
+        return xfermode;
+    }
+
+    public Xfermode setXfermode(Xfermode x) {
+        return xfermode = x;
+    }
+
+    /** The number of the PorterDuff.Mode. */
+    int opti$mode() {
+        return xfermode instanceof PorterDuffXfermode ? ((PorterDuffXfermode) xfermode).mode.ordinal() : 3;
+    }
+
+    public MaskFilter getMaskFilter() {
+        return mask;
+    }
+
+    public MaskFilter setMaskFilter(MaskFilter m) {
+        return mask = m;
+    }
+
+    public PathEffect getPathEffect() {
+        return effect;
+    }
+
+    public PathEffect setPathEffect(PathEffect e) {
+        return effect = e;
+    }
+
+    public void setShadowLayer(float r, float dx, float dy, int c) {
+        shadowRadius = r;
+        shadowDx = dx;
+        shadowDy = dy;
+        shadowColor = c;
+    }
+
+    public void clearShadowLayer() {
+        shadowRadius = 0;
+    }
+
+    public float getTextScaleX() {
+        return scaleX;
+    }
+
+    public void setTextScaleX(float s) {
+        scaleX = s;
+    }
+
+    public float getTextSkewX() {
+        return skewX != 0 || face == null || !face.isItalic() ? skewX : -0.2f;
+    }
+
+    public void setTextSkewX(float s) {
+        skewX = s;
+    }
+
+    public float getStrokeMiter() {
+        return miter;
+    }
+
+    public void setStrokeMiter(float m) {
+        miter = m;
+    }
+
+    public float getLetterSpacing() {
+        return letterSpacing;
+    }
+
+    public void setLetterSpacing(float s) {
+        letterSpacing = s;
+    }
+
+    public java.util.Locale getTextLocale() {
+        return locale;
+    }
+
+    public void setTextLocale(java.util.Locale l) {
+        locale = l;
+    }
+
+    private void flag(int f, boolean on) {
+        flags = on ? flags | f : flags & ~f;
+    }
+
+    public final boolean isAntiAlias() {
+        return (flags & ANTI_ALIAS_FLAG) != 0;
+    }
+
+    public final boolean isDither() {
+        return (flags & DITHER_FLAG) != 0;
+    }
+
+    public final boolean isFilterBitmap() {
+        return (flags & FILTER_BITMAP_FLAG) != 0;
+    }
+
+    public final boolean isUnderlineText() {
+        return (flags & UNDERLINE_TEXT_FLAG) != 0;
+    }
+
+    public final boolean isStrikeThruText() {
+        return (flags & STRIKE_THRU_TEXT_FLAG) != 0;
+    }
+
+    public final boolean isFakeBoldText() {
+        return fakeBold;
+    }
+
+    public void setUnderlineText(boolean on) {
+        flag(UNDERLINE_TEXT_FLAG, on);
+    }
+
+    public void setStrikeThruText(boolean on) {
+        flag(STRIKE_THRU_TEXT_FLAG, on);
+    }
+
+    public void setLinearText(boolean on) {}
+    public void setHinting(int h) {}
+    public void setFontFeatureSettings(String s) {}
+    public void setElegantTextHeight(boolean on) {}
+
+    public boolean hasGlyph(String s) {
+        return true;
+    }
+
+    /** An outline from the box of the text: its letters cannot be had. */
+    public void getTextPath(String s, int from, int to, float x, float y, Path out) {
+        Rect r = new Rect();
+        getTextBounds(s, from, to, r);
+        out.reset();
+        out.addRect(x + r.left, y + r.top, x + r.right, y + r.bottom, Path.Direction.CW);
+    }
+
+    public float measureText(char[] s, int from, int n) {
+        return measureText(new String(s, from, n));
+    }
+
+    public int getTextWidths(String s, float[] out) {
+        float[] v = Native.advances(s, textSize, opti$font());
+        System.arraycopy(v, 0, out, 0, v.length);
+        return v.length;
+    }
+
+    public int getTextWidths(CharSequence s, int from, int to, float[] out) {
+        return getTextWidths(s.subSequence(from, to).toString(), out);
+    }
+
+    public int getTextWidths(String s, int from, int to, float[] out) {
+        return getTextWidths(s.substring(from, to), out);
+    }
+
+    public int breakText(CharSequence s, int from, int to, boolean forward, float max, float[] out) {
+        String t = s.subSequence(from, to).toString();
+        float[] v = Native.advances(t, textSize, opti$font());
+        float w = 0;
+        int n = 0;
+        while (n < v.length && w + v[forward ? n : v.length - 1 - n] <= max) w += v[forward ? n++ : v.length - 1 - n++];
+        if (out != null) out[0] = w;
+        return n;
+    }
+
+    public int breakText(String s, boolean forward, float max, float[] out) {
+        return breakText(s, 0, s.length(), forward, max, out);
+    }
+
+    public int breakText(char[] s, int from, int count, float max, float[] out) {
+        return breakText(new String(s, from, Math.abs(count)), count >= 0, max, out);
+    }
+
+    public int getFontMetricsInt(FontMetricsInt m) {
+        m.top = m.ascent = Math.round(ascent());
+        m.bottom = m.descent = Math.round(descent());
+        return m.descent - m.ascent;
+    }
+
+    public void getTextBounds(char[] s, int from, int n, Rect r) {
+        getTextBounds(new String(s, from, n), 0, n, r);
+    }
+
+    public void getTextBounds(CharSequence s, int from, int to, Rect r) {
+        getTextBounds(s.toString(), from, to, r);
     }
 
     public void reset() {
@@ -149,9 +373,18 @@ public class Paint {
     }
 
     // Everything is drawn smooth.
-    public void setAntiAlias(boolean on) {}
-    public void setDither(boolean on) {}
-    public void setFilterBitmap(boolean on) {}
+    public void setAntiAlias(boolean on) {
+        flag(ANTI_ALIAS_FLAG, on);
+    }
+
+    public void setDither(boolean on) {
+        flag(DITHER_FLAG, on);
+    }
+
+    public void setFilterBitmap(boolean on) {
+        flag(FILTER_BITMAP_FLAG, on);
+    }
+
     public void setSubpixelText(boolean on) {}
 
     /** The font this paint draws with, as opti.Native numbers them. */
@@ -161,7 +394,7 @@ public class Paint {
     }
 
     public float measureText(String s) {
-        return Native.textWidth(s, textSize, opti$font());
+        return Native.textWidth(s, textSize, opti$font()) * scaleX;
     }
 
     public float measureText(CharSequence s, int from, int to) {
@@ -197,8 +430,7 @@ public class Paint {
 
     public FontMetricsInt getFontMetricsInt() {
         FontMetricsInt m = new FontMetricsInt();
-        m.top = m.ascent = Math.round(ascent());
-        m.bottom = m.descent = Math.round(descent());
+        getFontMetricsInt(m);
         return m;
     }
 

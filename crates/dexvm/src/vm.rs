@@ -152,7 +152,7 @@ pub struct Vm {
     pub roots: Vec<Ref>,
     pub interned: HashMap<Rc<[u16]>, Ref>,
     pub icache: HashMap<(u32, ClassId), MethodId>,
-    allocated: usize,
+    pub allocated: usize,
     threshold: usize,
     pub collections: usize,
     natives: HashMap<&'static str, NativeFn>,
@@ -716,8 +716,10 @@ impl Vm {
         let objs = &self.objs;
         self.host.net.retain(|r| objs[r as usize].mark);
         self.host.inflaters.retain(|r, _| objs[*r as usize].mark);
+        self.host.images.bitmaps.retain(|r, _| objs[*r as usize].mark);
+        self.host.files.retain(|r, _| objs[*r as usize].mark);
         self.free.clear();
-        self.allocated = 0;
+        self.allocated = self.host.images.bitmaps.values().map(|b| b.px.len() * 4).sum();
         for (i, o) in self.objs.iter_mut().enumerate().skip(1).rev() {
             if std::mem::take(&mut o.mark) {
                 self.allocated += o.body.bytes() + 48;

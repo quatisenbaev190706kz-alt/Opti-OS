@@ -15,4 +15,5 @@ public interface DataInput {
     float readFloat() throws IOException;
     double readDouble() throws IOException;
     String readUTF() throws IOException;
+    String readLine() throws IOException;
 }

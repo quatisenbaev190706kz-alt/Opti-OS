@@ -15,6 +15,12 @@ pub struct Image {
     pub alpha: bool,
 }
 
+impl Image {
+    fn same(&self, o: &Image) -> bool {
+        self.w == o.w && self.h == o.h && self.alpha == o.alpha && self.px == o.px
+    }
+}
+
 #[derive(Clone)]
 pub enum Op {
     Rect { r: Rect, c: u32 },
@@ -51,7 +57,7 @@ impl PartialEq for Op {
                 (icon, x, y, sz, c) == (a, b, d, e, g)
             }
             (Mask { r, cov, c }, Mask { r: a, cov: b, c: d }) => r == a && c == d && cov == b,
-            (Image { img, x, y }, Image { img: a, x: b, y: d }) => Rc::ptr_eq(img, a) && x == b && y == d,
+            (Image { img, x, y }, Image { img: a, x: b, y: d }) => x == b && y == d && (Rc::ptr_eq(img, a) || img.same(a)),
             (Surface { shm, x, y }, Surface { shm: a, x: b, y: d }) => Rc::ptr_eq(shm, a) && x == b && y == d,
             _ => false,
         }
@@ -92,7 +98,7 @@ impl Cmd {
         solid && self.bounds().covers(r)
     }
 
-    fn draw(&self, c: &mut Canvas, r: &Rect) {
+    pub fn draw(&self, c: &mut Canvas, r: &Rect) {
         c.set_clip(self.clip.intersect(r));
         match &self.op {
             Op::Rect { r, c: col } => c.rect(*r, *col),
@@ -113,6 +119,30 @@ impl Cmd {
             }
             Op::Image { img, x, y } => c.image(*x, *y, img.w, img.h, &img.px, img.alpha),
             Op::Surface { shm, x, y } => c.image(*x, *y, shm.w, shm.h, shm.pixels(), false),
+        }
+    }
+}
+
+impl Op {
+    /// The same thing somewhere else.
+    pub fn moved(mut self, dx: i32, dy: i32) -> Op {
+        let (fx, fy) = (dx as f32, dy as f32);
+        match &mut self {
+            Op::Rect { r, .. } | Op::RRect { r, .. } | Op::Mask { r, .. } => (r.x, r.y) = (r.x + dx, r.y + dy),
+            Op::Text { x, y, .. } | Op::Icon { x, y, .. } | Op::Image { x, y, .. } | Op::Surface { x, y, .. } => (*x, *y) = (*x + dx, *y + dy),
+            Op::Line { x0, y0, x1, y1, .. } => (*x0, *y0, *x1, *y1) = (*x0 + fx, *y0 + fy, *x1 + fx, *y1 + fy),
+            Op::Arc { cx, cy, .. } => (*cx, *cy) = (*cx + fx, *cy + fy),
+        }
+        self
+    }
+
+    /// Takes the colour of a shape, leaving it white; None for pictures.
+    pub fn bleach(&mut self) -> Option<u32> {
+        match self {
+            Op::Rect { c, .. } | Op::RRect { c, .. } | Op::Text { c, .. } | Op::Line { c, .. } | Op::Arc { c, .. } | Op::Icon { c, .. } | Op::Mask { c, .. } => {
+                Some(std::mem::replace(c, u32::MAX))
+            }
+            Op::Image { .. } | Op::Surface { .. } => None,
         }
     }
 }

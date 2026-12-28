@@ -99,7 +99,7 @@ pub fn run(core: &str, apk: &str, script: &[&str]) -> Result<(), String> {
     let rd = |p: &str| std::fs::read(p).map_err(|e| format!("{p}: {e}"));
     let t = Instant::now();
     let apk = rd(apk)?;
-    let m = crate::apk::manifest(&crate::apk::Zip::new(apk.clone())?, "ru")?;
+    let m = crate::apk::manifest(&crate::apk::Zip::new(apk.clone())?, &Default::default())?;
     let mut vm = open(rd(core)?, apk)?;
     vm.host.console = true;
     let mut s = Screen { app: AppHost::new(vm, &m.activity), input: Input::default(), cmds: vec![], wake: None, frames: vec![] };

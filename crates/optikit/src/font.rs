@@ -46,16 +46,16 @@ fn dir() -> String {
 
 struct Pen<'a> {
     o: &'a mut Outline,
-    s: f32,
-    dx: f32,
-    dy: f32,
+    /// x' = m0 x + m2 y + m4, y' = m1 x + m3 y + m5
+    m: [f32; 6],
     start: (f32, f32),
     cur: (f32, f32),
 }
 
 impl Pen<'_> {
     fn map(&self, x: f32, y: f32) -> (f32, f32) {
-        (x * self.s + self.dx, self.dy - y * self.s)
+        let m = &self.m;
+        (x * m[0] + y * m[2] + m[4], x * m[1] + y * m[3] + m[5])
     }
     fn to(&mut self, p: (f32, f32)) {
         self.o.line(self.cur, p);
@@ -126,9 +126,7 @@ impl Fonts {
             let mut o = Outline::new(g.w as usize, g.h as usize);
             let mut pen = Pen {
                 o: &mut o,
-                s,
-                dx: -g.left as f32,
-                dy: g.top as f32,
+                m: [s, 0.0, 0.0, -s, -g.left as f32, g.top as f32],
                 start: (0.0, 0.0),
                 cur: (0.0, 0.0),
             };
@@ -153,6 +151,23 @@ pub fn width(f: Font, sz: u16, s: &str) -> f32 {
     FONTS.with(|t| {
         let mut t = t.borrow_mut();
         s.chars().map(|c| t.glyph(f, sz, c).adv).sum()
+    })
+}
+
+/// Adds a text to an outline. `m` takes it there from a space where it stands
+/// on y = 0 from x = 0 on, with y growing downwards.
+pub fn outline(o: &mut Outline, f: Font, sz: f32, s: &str, m: [f32; 6]) {
+    FONTS.with(|t| {
+        let mut t = t.borrow_mut();
+        let face = t.face(f);
+        let k = sz / face.units_per_em() as f32;
+        let mut x = 0.0;
+        for ch in s.chars() {
+            let id = face.glyph_index(ch).unwrap_or_default();
+            let m = [m[0] * k, m[1] * k, -m[2] * k, -m[3] * k, m[4] + m[0] * x, m[5] + m[1] * x];
+            face.outline_glyph(id, &mut Pen { o, m, start: (0.0, 0.0), cur: (0.0, 0.0) });
+            x += face.glyph_hor_advance(id).unwrap_or(0) as f32 * k;
+        }
     })
 }
 

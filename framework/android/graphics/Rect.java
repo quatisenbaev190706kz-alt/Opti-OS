@@ -1,6 +1,68 @@
 package android.graphics;
 
-public class Rect {
+public class Rect implements android.os.Parcelable {
+    public static final android.os.Parcelable.Creator<Rect> CREATOR = new android.os.Parcelable.Creator<Rect>() {
+        public Rect createFromParcel(android.os.Parcel p) {
+            return new Rect(p.readInt(), p.readInt(), p.readInt(), p.readInt());
+        }
+
+        public Rect[] newArray(int n) {
+            return new Rect[n];
+        }
+    };
+
+    public int describeContents() {
+        return 0;
+    }
+
+    public void writeToParcel(android.os.Parcel p, int flags) {
+        p.writeInt(left);
+        p.writeInt(top);
+        p.writeInt(right);
+        p.writeInt(bottom);
+    }
+
+    public boolean contains(int l, int t, int r, int b) {
+        return left < right && top < bottom && left <= l && top <= t && right >= r && bottom >= b;
+    }
+
+    public void union(int l, int t, int r, int b) {
+        union(new Rect(l, t, r, b));
+    }
+
+    public void union(int x, int y) {
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+        right = Math.max(right, x);
+        bottom = Math.max(bottom, y);
+    }
+
+    public boolean setIntersect(Rect a, Rect b) {
+        set(a);
+        return intersect(b);
+    }
+
+    public void sort() {
+        if (left > right) {
+            int t = left;
+            left = right;
+            right = t;
+        }
+        if (top > bottom) {
+            int t = top;
+            top = bottom;
+            bottom = t;
+        }
+    }
+
+    public String toShortString() {
+        return "[" + left + "," + top + "][" + right + "," + bottom + "]";
+    }
+
+    public String flattenToString() {
+        return left + " " + top + " " + right + " " + bottom;
+    }
+
     public int left, top, right, bottom;
 
     public Rect() {}

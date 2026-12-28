@@ -81,4 +81,13 @@ public class DataInputStream extends FilterInputStream implements DataInput {
         }
         return s.toString();
     }
+
+    @Deprecated
+    public final String readLine() throws IOException {
+        StringBuilder b = new StringBuilder();
+        int c = in.read();
+        if (c < 0) return null;
+        for (; c >= 0 && c != '\n'; c = in.read()) if (c != '\r') b.append((char) c);
+        return b.toString();
+    }
 }

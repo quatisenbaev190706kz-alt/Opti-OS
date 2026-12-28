@@ -1,6 +1,34 @@
 package android.graphics;
 
 public class RectF {
+    public void roundOut(Rect r) {
+        r.set((int) Math.floor(left), (int) Math.floor(top), (int) Math.ceil(right), (int) Math.ceil(bottom));
+    }
+
+    public boolean contains(float l, float t, float r, float b) {
+        return left < right && top < bottom && left <= l && top <= t && right >= r && bottom >= b;
+    }
+
+    public void union(float l, float t, float r, float b) {
+        union(new RectF(l, t, r, b));
+    }
+
+    public void union(float x, float y) {
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+        right = Math.max(right, x);
+        bottom = Math.max(bottom, y);
+    }
+
+    public boolean setIntersect(RectF a, RectF b) {
+        set(a);
+        return intersect(b);
+    }
+
+    public void sort() {
+        set(Math.min(left, right), Math.min(top, bottom), Math.max(left, right), Math.max(top, bottom));
+    }
+
     public float left, top, right, bottom;
 
     public RectF() {}

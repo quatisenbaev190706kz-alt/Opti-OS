@@ -19,6 +19,28 @@ public class PointF {
         y += dy;
     }
 
+    public final void set(PointF p) {
+        x = p.x;
+        y = p.y;
+    }
+
+    public final void negate() {
+        x = -x;
+        y = -y;
+    }
+
+    public final boolean equals(float x, float y) {
+        return this.x == x && this.y == y;
+    }
+
+    public boolean equals(Object o) {
+        return o instanceof PointF && equals(((PointF) o).x, ((PointF) o).y);
+    }
+
+    public int hashCode() {
+        return Float.floatToIntBits(x) * 31 + Float.floatToIntBits(y);
+    }
+
     public final float length() {
         return length(x, y);
     }

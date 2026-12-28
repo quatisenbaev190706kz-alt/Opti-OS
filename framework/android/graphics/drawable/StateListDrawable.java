@@ -1,70 +1,42 @@
 package android.graphics.drawable;
 
-import android.graphics.Canvas;
-import android.graphics.ColorFilter;
-import android.graphics.Rect;
+import android.util.StateSet;
 import java.util.ArrayList;
 
-public class StateListDrawable extends Drawable {
+public class StateListDrawable extends DrawableContainer {
     private final ArrayList<int[]> states = new ArrayList<int[]>();
-    private final ArrayList<Drawable> items = new ArrayList<Drawable>();
-    private Drawable now;
 
     /** A negative state means "not in that state". */
     public void addState(int[] when, Drawable d) {
+        if (d == null) return;
         states.add(when);
-        items.add(d);
+        add(d);
         onStateChange(getState());
     }
 
-    private static boolean matches(int[] when, int[] s) {
-        for (int w : when) {
-            boolean on = false;
-            for (int x : s) on |= x == Math.abs(w);
-            if (on != w > 0) return false;
-        }
-        return true;
-    }
-
     protected boolean onStateChange(int[] s) {
-        Drawable old = now;
-        now = null;
-        for (int i = 0; i < items.size() && now == null; i++) if (matches(states.get(i), s)) now = items.get(i);
-        if (now != null) now.setBounds(getBounds());
-        return old != now;
-    }
-
-    public Drawable getCurrent() {
-        return now;
+        int at = -1;
+        for (int i = 0; i < states.size() && at < 0; i++) if (StateSet.stateSetMatches(states.get(i), s)) at = i;
+        return selectDrawable(at) | super.onStateChange(s);
     }
 
     public boolean isStateful() {
         return true;
     }
 
-    protected void onBoundsChange(Rect r) {
-        if (now != null) now.setBounds(r);
+    public int getStateCount() {
+        return states.size();
     }
 
-    public void draw(Canvas c) {
-        if (now != null) now.draw(c);
+    public int[] getStateSet(int i) {
+        return states.get(i);
     }
 
-    public int getIntrinsicWidth() {
-        return items.isEmpty() ? -1 : items.get(0).getIntrinsicWidth();
+    public Drawable getStateDrawable(int i) {
+        return items.get(i);
     }
 
-    public int getIntrinsicHeight() {
-        return items.isEmpty() ? -1 : items.get(0).getIntrinsicHeight();
+    public Drawable mutate() {
+        return this;
     }
-
-    public boolean getPadding(Rect r) {
-        return now != null ? now.getPadding(r) : super.getPadding(r);
-    }
-
-    public void setAlpha(int a) {
-        for (Drawable d : items) d.setAlpha(a);
-    }
-
-    public void setColorFilter(ColorFilter f) {}
 }

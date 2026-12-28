@@ -1,7 +1,8 @@
 //! Runs an activity: feeds the Java side (`opti.Host`) with frames, touches
 //! and keys, and hands what it draws to the window.
 
-use crate::apk::{manifest, Resources, Zip};
+use crate::apk::{manifest, Zip};
+use crate::res::{Resources, Screen};
 use crate::vm::{load, Vm, R};
 use optikit::app::{App, Ctx, Waits};
 use optikit::geom::Rect;
@@ -33,11 +34,12 @@ pub fn open(core: Vec<u8>, apk: Vec<u8>) -> Result<Vm, String> {
     if zip.has("resources.arsc") {
         vm.host.res = Resources::parse(&zip.read("resources.arsc")?)?;
     }
-    let m = manifest(&zip, "ru")?;
+    let m = manifest(&zip, &Screen::default())?;
     vm.host.package = m.package;
     vm.host.application = m.application;
     vm.host.theme = m.theme;
     vm.host.permissions = m.permissions;
+    vm.host.manifest = Some(m.xml);
     vm.host.zip = Some(zip);
     Ok(vm)
 }
@@ -101,8 +103,13 @@ impl AppHost {
     pub fn draw(&mut self, ui: &mut Ui) {
         let h = &mut self.vm.host;
         h.dens = ui.dens;
-        h.dark = ui.th.dark;
-        h.lang = if ui.ru { "ru" } else { "en" }.into();
+        h.screen = Screen {
+            lang: if ui.ru { "ru" } else { "en" }.into(),
+            dark: ui.th.dark,
+            dpi: (ui.dens * 160.0).round() as u16,
+            w: ui.size.0 as u16,
+            h: ui.size.1 as u16,
+        };
         let (w, hh) = ((ui.size.0 * ui.dens).round() as i32, (ui.size.1 * ui.dens).round() as i32);
         if !std::mem::replace(&mut self.started, true) {
             let a = self.activity.clone();
@@ -130,6 +137,7 @@ impl AppHost {
         }
         self.vm.roots.clear();
         self.vm.host.cmds.clear();
+        self.vm.host.images.frame();
         self.vm.host.clip = Rect::new(0, 0, w, hh);
         self.vm.host.wake = false;
         // Runs due messages, lays out, draws; answers when to come back.

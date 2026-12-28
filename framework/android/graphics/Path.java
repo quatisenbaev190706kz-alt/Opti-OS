@@ -42,9 +42,120 @@ public class Path {
         return size == 0;
     }
 
-    public void setFillType(FillType t) {}
+    /** How many points each outline has. */
+    int[] counts() {
+        int[] v = new int[starts.size()];
+        for (int i = 0; i < v.length; i++) v[i] = ((i + 1 < v.length ? starts.get(i + 1) : size) - starts.get(i)) / 2;
+        return v;
+    }
 
-    private void put(float x, float y) {
+    private FillType type = FillType.WINDING;
+
+    public void setFillType(FillType t) {
+        type = t;
+    }
+
+    public FillType getFillType() {
+        return type;
+    }
+
+    public boolean isConvex() {
+        return false;
+    }
+
+    public void incReserve(int n) {}
+
+    public void transform(Matrix m) {
+        transform(m, null);
+    }
+
+    public void transform(Matrix m, Path out) {
+        if (out != null && out != this) {
+            out.set(this);
+            out.transform(m);
+            return;
+        }
+        float[] v = java.util.Arrays.copyOf(points, size);
+        m.mapPoints(v);
+        System.arraycopy(v, 0, points, 0, size);
+    }
+
+    public void addPath(Path p, Matrix m) {
+        Path q = new Path(p);
+        q.transform(m);
+        addPath(q);
+    }
+
+    public void addPath(Path p, float dx, float dy) {
+        Path q = new Path(p);
+        q.offset(dx, dy);
+        addPath(q);
+    }
+
+    public void offset(float dx, float dy, Path out) {
+        out.set(this);
+        out.offset(dx, dy);
+    }
+
+    public void setLastPoint(float x, float y) {
+        if (size == 0) return;
+        points[size - 2] = x;
+        points[size - 1] = y;
+    }
+
+    public void arcTo(float l, float t, float r, float b, float start, float sweep, boolean move) {
+        arcTo(new RectF(l, t, r, b), start, sweep, move);
+    }
+
+    public void addArc(float l, float t, float r, float b, float start, float sweep) {
+        addArc(new RectF(l, t, r, b), start, sweep);
+    }
+
+    public void addOval(float l, float t, float r, float b, Direction d) {
+        addOval(new RectF(l, t, r, b), d);
+    }
+
+    public void addRoundRect(float l, float t, float r, float b, float rx, float ry, Direction d) {
+        addRoundRect(new RectF(l, t, r, b), rx, ry, d);
+    }
+
+    /** x and y radius of the corners, clockwise from the top left. */
+    public void addRoundRect(RectF r, float[] v, Direction d) {
+        if (d == Direction.CCW) {
+            curve(r.left + v[0], r.top + v[1], v[0], v[1], -90, -90, true);
+            curve(r.left + v[6], r.bottom - v[7], v[6], v[7], 180, -90, false);
+            curve(r.right - v[4], r.bottom - v[5], v[4], v[5], 90, -90, false);
+            curve(r.right - v[2], r.top + v[3], v[2], v[3], 0, -90, false);
+            close();
+            return;
+        }
+        curve(r.right - v[2], r.top + v[3], v[2], v[3], -90, 90, true);
+        curve(r.right - v[4], r.bottom - v[5], v[4], v[5], 0, 90, false);
+        curve(r.left + v[6], r.bottom - v[7], v[6], v[7], 90, 90, false);
+        curve(r.left + v[0], r.top + v[1], v[0], v[1], 180, 90, false);
+        close();
+    }
+
+    public void addRoundRect(float l, float t, float r, float b, float[] v, Direction d) {
+        addRoundRect(new RectF(l, t, r, b), v, d);
+    }
+
+    public enum Op { DIFFERENCE, INTERSECT, UNION, XOR, REVERSE_DIFFERENCE }
+
+    /** Only joining is done exactly. */
+    public boolean op(Path p, Op o) {
+        if (o == Op.UNION || o == Op.XOR) addPath(p);
+        return o == Op.UNION;
+    }
+
+    public boolean op(Path a, Path b, Op o) {
+        Path p = new Path(a);
+        boolean r = p.op(b, o);
+        set(p);
+        return r;
+    }
+
+    void put(float x, float y) {
         if (size + 2 > points.length) points = java.util.Arrays.copyOf(points, points.length * 2);
         points[size++] = x;
         points[size++] = y;
