@@ -144,6 +144,7 @@ impl AppHost {
 
 impl App for AppHost {
     fn frame(&mut self, ui: &mut Ui, cx: &mut Ctx) {
+        self.vm.host.utc_offset = cx.utc_offset;
         self.draw(ui);
         for t in self.toasts() {
             cx.toast(&t);

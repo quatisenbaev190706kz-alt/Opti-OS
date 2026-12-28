@@ -18,6 +18,8 @@ pub struct Host {
     pub dens: f32,
     pub dark: bool,
     pub lang: String,
+    /// minutes east of Greenwich
+    pub utc_offset: i32,
     pub cmds: Vec<Cmd>,
     pub clip: Rect,
     pub toasts: Vec<String>,
@@ -679,6 +681,7 @@ fn own() -> HashMap<&'static str, NativeFn> {
         "Lopti/Native;sleepUntil(J)V" => |vm, a| vm.sleep_until(wide(vm, a));
         "Lopti/Native;wait(Ljava/lang/Object;J)V" => |vm, a| vm.object_wait(vm.stack[a], wide(vm, a + 1));
         "Lopti/Native;holdsLock(Ljava/lang/Object;)Z" => |vm, a| Ok(vm.holds(vm.stack[a]) as u64);
+        "Lopti/Native;utcOffset()I" => |vm, _| Ok(vm.host.utc_offset as u32 as u64);
         "Lopti/Native;asksFor(Ljava/lang/String;)Z" => |vm, a| { let p = vm.text(vm.stack[a])?; Ok(vm.host.permissions.contains(&p) as u64) };
         "Landroid/os/Process;myPid()I" => |_, _| Ok(std::process::id() as u64);
         "Landroid/os/Process;myUid()I" => |_, _| Ok(unsafe { libc::getuid() } as u64);

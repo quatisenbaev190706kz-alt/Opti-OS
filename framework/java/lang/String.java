@@ -175,6 +175,17 @@ public final class String implements CharSequence, Comparable<String>, java.io.S
         return this + s;
     }
 
+    public boolean regionMatches(int at, String s, int from, int n) {
+        return regionMatches(false, at, s, from, n);
+    }
+
+    public boolean regionMatches(boolean ignoreCase, int at, String s, int from, int n) {
+        if (at < 0 || from < 0 || at > length() - n || from > s.length() - n) return false;
+        if (n <= 0) return true;
+        String a = substring(at, at + n), b = s.substring(from, from + n);
+        return ignoreCase ? a.equalsIgnoreCase(b) : a.equals(b);
+    }
+
     public boolean equalsIgnoreCase(String s) {
         return s != null && s.length() == length() && s.toLowerCase().equals(toLowerCase());
     }

@@ -31,6 +31,8 @@ public final class Native {
     public static native float density();
     public static native boolean dark();
     public static native String language();
+    /** minutes east of Greenwich, from the settings */
+    public static native int utcOffset();
     /** Whether the manifest has uses-permission for it. */
     public static native boolean asksFor(String permission);
 
