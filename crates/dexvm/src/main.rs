@@ -1,5 +1,7 @@
-//! `opti-dex inspect` reads an APK from stdin and prints its package, label
-//! and launcher activity. `opti-dex run <apk> <activity>` runs it.
+//! `opti-dex inspect` reads an APK from stdin and prints its package, label,
+//! launcher activity and whether it asks for the network (1 or -).
+//! `opti-dex run <apk> <activity>` runs it. `opti-dex get <url>` writes what
+//! is there to standard output, with the framework's own HTTP client.
 //! Built with the feature "preview" there is also:
 //! `opti-dex exec <framework.dex> <app.dex> <class>` calls the class's static
 //! `test()` and prints what it logs; tools/test-framework.sh uses it.
@@ -12,6 +14,8 @@ mod dex;
 mod host;
 mod interp;
 mod native;
+mod net;
+mod streams;
 mod threads;
 #[cfg(feature = "preview")]
 mod preview;
@@ -27,7 +31,8 @@ fn inspect() -> Result<(), String> {
         return Err("the APK contains no code".into());
     }
     let m = apk::manifest(&z, "ru")?;
-    println!("{}\n{}\n{}", m.package, m.label.replace(['\n', '\t'], " "), m.activity);
+    let net = m.permissions.iter().any(|p| p == "android.permission.INTERNET");
+    println!("{}\n{}\n{}\n{}", m.package, m.label.replace(['\n', '\t'], " "), m.activity, if net { "1" } else { "-" });
     Ok(())
 }
 
@@ -44,6 +49,21 @@ fn exec(core: &str, app: &str, class: &str) -> Result<(), String> {
     r.map(|_| ()).map_err(|e| vm.describe(e))
 }
 
+/// Runs opti.Get in the framework.
+fn get(url: &str) -> Result<(), String> {
+    let core = std::env::var("OPTI_CORE").unwrap_or(host::CORE.into());
+    let mut vm = vm::load(std::fs::read(&core).map_err(|e| format!("{core}: {e}"))?, vec![])?;
+    vm.host.console = true;
+    vm.begin();
+    let u = vm.string(url);
+    match vm.call_static("Lopti/Get;", "main", "(Ljava/lang/String;)Z", &[u]) {
+        Ok(1) => Ok(()),
+        // It has said why.
+        Ok(_) => std::process::exit(1),
+        Err(e) => Err(vm.describe(e)),
+    }
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let r = match a.iter().map(String::as_str).collect::<Vec<_>>()[..] {
@@ -57,8 +77,9 @@ fn main() {
         ["preview", core, apk, ref script @ ..] => preview::run(core, apk, script),
         #[cfg(feature = "preview")]
         ["exec", core, app, class] => exec(core, app, class),
+        ["get", url] => get(url),
         ["run", apk, activity] => host::run(apk, activity),
-        _ => Err("usage: opti-dex inspect | run <apk> <activity>".into()),
+        _ => Err("usage: opti-dex inspect | run <apk> <activity> | get <url>".into()),
     };
     if let Err(e) = r {
         for l in e.lines() {

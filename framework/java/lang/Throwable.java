@@ -64,6 +64,10 @@ public class Throwable implements java.io.Serializable {
         }
     }
 
+    public void printStackTrace(java.io.PrintWriter w) {
+        for (Throwable t = this; t != null; t = t.cause) w.print((t == this ? "" : "Caused by: ") + t + "\n" + t.trace);
+    }
+
     public String toString() {
         String m = getLocalizedMessage();
         return m == null ? getClass().getName() : getClass().getName() + ": " + m;

@@ -1,5 +1,7 @@
 package java.lang;
 
+import java.io.UnsupportedEncodingException;
+import java.nio.charset.Charset;
 import java.util.Comparator;
 
 /** The characters live in the VM; methods marked native work on them there. */
@@ -16,6 +18,30 @@ public final class String implements CharSequence, Comparable<String>, java.io.S
     public String(char[] v) {}
     public String(char[] v, int from, int count) {}
 
+    public String(byte[] b) {
+        this(opti.Native.decode(b, 0, b.length, 0));
+    }
+
+    public String(byte[] b, int off, int len) {
+        this(opti.Native.decode(b, off, len, 0));
+    }
+
+    public String(byte[] b, Charset c) {
+        this(c.opti$decode(b, 0, b.length));
+    }
+
+    public String(byte[] b, int off, int len, Charset c) {
+        this(c.opti$decode(b, off, len));
+    }
+
+    public String(byte[] b, String charset) throws UnsupportedEncodingException {
+        this(Charset.opti$named(charset).opti$decode(b, 0, b.length));
+    }
+
+    public String(byte[] b, int off, int len, String charset) throws UnsupportedEncodingException {
+        this(Charset.opti$named(charset).opti$decode(b, off, len));
+    }
+
     public native int length();
     public native char charAt(int i);
     public native boolean equals(Object o);
@@ -31,7 +57,19 @@ public final class String implements CharSequence, Comparable<String>, java.io.S
     public native String toUpperCase();
     public native char[] toCharArray();
     public native String intern();
-    public native byte[] getBytes();
+    public native void getChars(int from, int to, char[] dst, int at);
+
+    public byte[] getBytes() {
+        return opti.Native.encode(this, 0);
+    }
+
+    public byte[] getBytes(Charset c) {
+        return c.opti$encode(this);
+    }
+
+    public byte[] getBytes(String charset) throws UnsupportedEncodingException {
+        return Charset.opti$named(charset).opti$encode(this);
+    }
 
     public static String valueOf(Object o) {
         return o == null ? "null" : o.toString();

@@ -321,6 +321,8 @@ pub struct Manifest {
     pub application: Option<String>,
     /// style resource, 0 if none
     pub theme: u32,
+    /// what the app asks for with uses-permission
+    pub permissions: Vec<String>,
 }
 
 pub fn manifest(z: &Zip, lang: &str) -> Res<Manifest> {
@@ -356,5 +358,7 @@ pub fn manifest(z: &Zip, lang: &str) -> Res<Manifest> {
         Some(Value::Ref(id)) => *id,
         _ => 0,
     };
-    Ok(Manifest { package, label, activity, application, theme })
+    let asks = x.children.iter().filter(|e| e.name == "uses-permission");
+    let permissions = asks.filter_map(|e| text(e.attr("name"))).collect();
+    Ok(Manifest { permissions, package, label, activity, application, theme })
 }

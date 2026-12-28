@@ -28,6 +28,9 @@ pub struct Host {
     pub package: String,
     pub theme: u32,
     pub application: Option<String>,
+    pub permissions: Vec<String>,
+    pub net: crate::net::Net,
+    pub inflaters: HashMap<Ref, crate::streams::Inflater>,
     /// The main thread has something to do: look at it before sleeping.
     pub wake: bool,
     /// What the app logs goes to standard output, not to the kernel log.
@@ -429,6 +432,7 @@ fn file_name(vm: &mut Vm, a: usize) -> R<String> {
     Ok(vm.text(vm.stack[a])?.replace(['/', '\0'], "_"))
 }
 
+/// `signature => function;` pairs as a map.
 macro_rules! natives {
     ($($key:literal => $f:expr;)*) => {{
         let mut t: HashMap<&'static str, NativeFn> = HashMap::new();
@@ -437,7 +441,16 @@ macro_rules! natives {
     }};
 }
 
+pub(crate) use natives;
+
 pub fn table() -> HashMap<&'static str, NativeFn> {
+    let mut t = own();
+    t.extend(crate::net::table());
+    t.extend(crate::streams::table());
+    t
+}
+
+fn own() -> HashMap<&'static str, NativeFn> {
     natives! {
         "Ljava/lang/Object;getClass()Ljava/lang/Class;" => |vm, a| { let c = vm.objs[vm.stack[a] as usize].class; Ok(vm.mirror(c) as u64) };
         "Ljava/lang/Object;hashCode()I" => |vm, a| Ok(vm.stack[a] as u64);
@@ -556,10 +569,26 @@ pub fn table() -> HashMap<&'static str, NativeFn> {
             Ok(vm.alloc(c, Body::Chars(s)) as u64)
         };
         "Ljava/lang/String;intern()Ljava/lang/String;" => |vm, a| { let s = vm.units(vm.stack[a])?; Ok(vm.intern(s) as u64) };
-        "Ljava/lang/String;getBytes()[B" => |vm, a| {
-            let s = vm.text(vm.stack[a])?;
-            let c = vm.class("[B")?;
-            Ok(vm.alloc(c, Body::Bytes(s.bytes().map(|b| b as i8).collect())) as u64)
+
+        "Ljava/lang/String;getChars(II[CI)V" => |vm, a| {
+            let s = vm.units(vm.stack[a])?;
+            let (x, y) = range(vm, vm.stack[a + 1], vm.stack[a + 2], s.len())?;
+            let at = vm.stack[a + 4] as i32;
+            let len = chars(vm, vm.stack[a + 3])?.len();
+            if at < 0 || at as usize + y - x > len {
+                return Err(vm.throw("Ljava/lang/ArrayIndexOutOfBoundsException;", &format!("length={len}; index={at}")));
+            }
+            if let Body::Chars(v) = &mut vm.objs[vm.stack[a + 3] as usize].body {
+                v[at as usize..][..y - x].copy_from_slice(&s[x..y]);
+            }
+            Ok(0)
+        };
+        "Ljava/lang/System;getenv(Ljava/lang/String;)Ljava/lang/String;" => |vm, a| {
+            let n = vm.text(vm.stack[a])?;
+            match std::env::var(n) {
+                Ok(v) => Ok(vm.string(&v) as u64),
+                Err(_) => Ok(0),
+            }
         };
 
         "Ljava/lang/StringBuilder;<init>()V" => |_, _| Ok(0);

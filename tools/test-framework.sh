@@ -7,15 +7,26 @@ cd "$(dirname "$0")/.."
 : "${R8_JAR:?set R8_JAR to the path of r8.jar}"
 unset JAVA_TOOL_OPTIONS _JAVA_OPTIONS
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+server=
+trap 'rm -rf "$tmp"; [ -z "$server" ] || kill "$server"' EXIT
 lib=$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")
 cargo build -q --release -p opti-dex --features preview
+
+# Certificates and the web server for the network tests.
+mkdir "$tmp/www"
+tests/certs.sh "$tmp/www"
+keytool -importcert -noprompt -alias ca -file "$tmp/www/ca.crt" -keystore "$tmp/trust" -storepass changeit 2>/dev/null
+python3 tests/server.py "$tmp/www" &
+server=$!
+for _ in $(seq 50); do [ -f "$tmp/www/ports" ] && break; sleep 0.1; done
+PORTS=$(cat "$tmp/www/ports")
+export PORTS OPTI_CACERTS=$tmp/www/trusted
 
 check() {
   local t=$1 d=$tmp/$1
   mkdir -p "$d"
   javac -nowarn -encoding UTF-8 --release 8 -Xlint:-options -d "$d/classes" "tests/java/$t.java" 2> >(grep -v '^Note' >&2)
-  java -cp "$d/classes" -Dstdout.encoding=UTF-8 "$t" > "$d/expected"
+  java -cp "$d/classes" -Dstdout.encoding=UTF-8 -Djavax.net.ssl.trustStore="$tmp/trust" -Djavax.net.ssl.trustStorePassword=changeit "$t" > "$d/expected"
   java -cp "$R8_JAR" com.android.tools.r8.D8 --release --min-api 24 --lib "$lib" --output "$d" "$d"/classes/*.class
   timeout 60 target/release/opti-dex exec out/framework.dex "$d/classes.dex" "$t" > "$d/got" 2> "$d/log" || cat "$d/log"
   if diff "$d/expected" "$d/got" > "$d/diff"; then

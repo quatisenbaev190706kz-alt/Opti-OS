@@ -713,6 +713,9 @@ impl Vm {
                 _ => {}
             }
         }
+        let objs = &self.objs;
+        self.host.net.retain(|r| objs[r as usize].mark);
+        self.host.inflaters.retain(|r, _| objs[*r as usize].mark);
         self.free.clear();
         self.allocated = 0;
         for (i, o) in self.objs.iter_mut().enumerate().skip(1).rev() {

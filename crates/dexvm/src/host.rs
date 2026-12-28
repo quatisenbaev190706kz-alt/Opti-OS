@@ -37,6 +37,7 @@ pub fn open(core: Vec<u8>, apk: Vec<u8>) -> Result<Vm, String> {
     vm.host.package = m.package;
     vm.host.application = m.application;
     vm.host.theme = m.theme;
+    vm.host.permissions = m.permissions;
     vm.host.zip = Some(zip);
     Ok(vm)
 }

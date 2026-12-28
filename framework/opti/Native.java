@@ -19,6 +19,14 @@ public final class Native {
     /** Writes the exception to the log and ends the app. */
     public static native void crash(Throwable e);
 
+    // --- bytes ---
+    /** The numbers of the encodings are in java.nio.charset.Charset. */
+    public static native String decode(byte[] b, int off, int len, int charset);
+    public static native byte[] encode(String s, int charset);
+    public static native int crc32(int crc, byte[] b, int off, int len);
+    /** To standard output, for opti.Get. */
+    public static native void write(byte[] b, int off, int len);
+
     // --- what the device is like ---
     public static native float density();
     public static native boolean dark();

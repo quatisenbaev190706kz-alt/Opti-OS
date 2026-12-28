@@ -9,6 +9,8 @@ license.workspace = true
 libc.workspace = true
 miniz_oxide.workspace = true
 optikit.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
 
 [features]
 # `opti-dex exec` and `opti-dex preview`, for development on a desktop
