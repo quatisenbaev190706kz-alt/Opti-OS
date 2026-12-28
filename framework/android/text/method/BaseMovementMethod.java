@@ -20,6 +20,20 @@ public class BaseMovementMethod implements MovementMethod {
         return false;
     }
 
+    public boolean onKeyOther(TextView v, Spannable s, KeyEvent e) {
+        return false;
+    }
+
+    public void onTakeFocus(TextView v, Spannable s, int direction) {}
+
+    public boolean onTrackballEvent(TextView v, Spannable s, MotionEvent e) {
+        return false;
+    }
+
+    public boolean onGenericMotionEvent(TextView v, Spannable s, MotionEvent e) {
+        return false;
+    }
+
     public boolean canSelectArbitrarily() {
         return false;
     }

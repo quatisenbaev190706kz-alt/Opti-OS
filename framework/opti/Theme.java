@@ -62,6 +62,11 @@ public final class Theme {
         return v * Native.density();
     }
 
+    /** Letters are as large as everything else. */
+    public static float sp(float v) {
+        return dp(v);
+    }
+
     public static int px(float v) {
         return Math.round(dp(v));
     }

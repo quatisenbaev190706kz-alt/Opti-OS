@@ -3,7 +3,7 @@ package android.text.method;
 import android.text.InputFilter;
 import android.text.Spanned;
 
-public abstract class NumberKeyListener implements KeyListener, InputFilter {
+public abstract class NumberKeyListener extends BaseKeyListener implements InputFilter {
     protected abstract char[] getAcceptedChars();
 
     public CharSequence filter(CharSequence s, int start, int end, Spanned into, int from, int to) {

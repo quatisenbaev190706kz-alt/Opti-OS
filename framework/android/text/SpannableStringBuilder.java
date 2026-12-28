@@ -29,10 +29,25 @@ public class SpannableStringBuilder implements Editable {
             CharSequence r = f.filter(s, 0, s.length(), this, from, to);
             if (r != null) s = r;
         }
+        int gone = to - from, come = s.length();
+        if (gone == 0 && come == 0) return this;
+        opti$edit(0, from, gone, come);
         b.replace(from, to, s.toString());
-        spans.replaced(from, to, s.length());
-        spans.copy(s, 0, s.length(), from);
+        spans.replaced(from, to, come);
+        spans.copy(s, 0, come, from);
+        opti$edit(1, from, gone, come);
+        opti$edit(2, from, gone, come);
         return this;
+    }
+
+    /** Before a change, after it, and when everybody has heard of it. */
+    protected void opti$edit(int step, int at, int gone, int come) {
+        if (spans.isEmpty()) return;
+        for (TextWatcher w : getSpans(0, length(), TextWatcher.class)) {
+            if (step == 0) w.beforeTextChanged(this, at, gone, come);
+            else if (step == 1) w.onTextChanged(this, at, gone, come);
+            else w.afterTextChanged(this);
+        }
     }
 
     public SpannableStringBuilder replace(int from, int to, CharSequence s, int start, int end) {

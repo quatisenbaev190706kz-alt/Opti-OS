@@ -21,7 +21,7 @@ public class View implements Drawable.Callback, KeyEvent.Callback, android.view.
     public static final int SYSTEM_UI_FLAG_VISIBLE = 0, SYSTEM_UI_FLAG_LOW_PROFILE = 1, SYSTEM_UI_FLAG_HIDE_NAVIGATION = 2, SYSTEM_UI_FLAG_FULLSCREEN = 4;
     public static final int SYSTEM_UI_FLAG_IMMERSIVE = 0x800, SYSTEM_UI_FLAG_IMMERSIVE_STICKY = 0x1000;
     public static final int LAYER_TYPE_NONE = 0, LAYER_TYPE_SOFTWARE = 1, LAYER_TYPE_HARDWARE = 2;
-    public static final int TEXT_ALIGNMENT_GRAVITY = 1, TEXT_ALIGNMENT_TEXT_START = 2, TEXT_ALIGNMENT_TEXT_END = 3, TEXT_ALIGNMENT_CENTER = 4;
+    public static final int TEXT_ALIGNMENT_GRAVITY = 1, TEXT_ALIGNMENT_TEXT_START = 2, TEXT_ALIGNMENT_TEXT_END = 3, TEXT_ALIGNMENT_CENTER = 4, TEXT_ALIGNMENT_INHERIT = 0, TEXT_ALIGNMENT_VIEW_START = 5, TEXT_ALIGNMENT_VIEW_END = 6;
     public static final int FOCUS_BACKWARD = 1, FOCUS_FORWARD = 2, FOCUS_LEFT = 17, FOCUS_UP = 33, FOCUS_RIGHT = 66, FOCUS_DOWN = 130;
     public static final int FOCUSABLES_ALL = 0, FOCUSABLES_TOUCH_MODE = 1;
     public static final int LAYOUT_DIRECTION_LTR = 0, LAYOUT_DIRECTION_RTL = 1, LAYOUT_DIRECTION_INHERIT = 2, LAYOUT_DIRECTION_LOCALE = 3;
@@ -261,9 +261,7 @@ public class View implements Drawable.Callback, KeyEvent.Callback, android.view.
             setBackground(Drawables.get(a, "background"));
         }
         if (background != null && a.has("backgroundTint")) setBackgroundTintList(a.colors("backgroundTint"));
-        int none = Integer.MIN_VALUE, p = a.px("padding", none), h = a.px("paddingHorizontal", p), v = a.px("paddingVertical", p);
-        int l = a.px("paddingLeft", a.px("paddingStart", h)), t = a.px("paddingTop", v), r = a.px("paddingRight", a.px("paddingEnd", h)), b = a.px("paddingBottom", v);
-        setPadding(l == none ? padLeft : l, t == none ? padTop : t, r == none ? padRight : r, b == none ? padBottom : b);
+        pad(a);
         minWidth = a.px("minWidth", 0);
         minHeight = a.px("minHeight", 0);
         int s = a.num("visibility", 0);
@@ -304,6 +302,24 @@ public class View implements Drawable.Callback, KeyEvent.Callback, android.view.
                 }
             });
         }
+    }
+
+    private void pad(Attrs a) {
+        int none = Integer.MIN_VALUE, p = a.px("padding", none), h = a.px("paddingHorizontal", p), v = a.px("paddingVertical", p);
+        int l = a.px("paddingLeft", a.px("paddingStart", h)), t = a.px("paddingTop", v), r = a.px("paddingRight", a.px("paddingEnd", h)), b = a.px("paddingBottom", v);
+        setPadding(l == none ? padLeft : l, t == none ? padTop : t, r == none ? padRight : r, b == none ? padBottom : b);
+    }
+
+    /** Whether the layout file or a style says something about it. */
+    protected final boolean opti$says(String attribute) {
+        return opti$attrs != null && opti$attrs.has(attribute);
+    }
+
+    /** The background a standard widget has if nothing says otherwise. */
+    protected final void opti$standard(String name) {
+        if (opti$says("background")) return;
+        setBackground(Drawables.stock(name, Theme.of(context)));
+        if (opti$attrs != null) pad(opti$attrs);
     }
 
     // --- identity ---

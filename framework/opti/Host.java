@@ -252,11 +252,11 @@ public final class Host {
         return null;
     }
 
-    static ComponentName shown() {
+    public static ComponentName shown() {
         return stack.isEmpty() ? null : top().activity.getComponentName();
     }
 
-    static ArrayList<ComponentName> services() {
+    public static ArrayList<ComponentName> services() {
         ArrayList<ComponentName> l = new ArrayList<ComponentName>();
         for (String s : Parts.running()) l.add(new ComponentName(Native.packageName(), s));
         return l;
@@ -547,6 +547,10 @@ public final class Host {
         if (focus == null || !focus.onCheckIsTextEditor()) keyboard(false);
         View any = v != null ? v : old;
         if (any.isAttachedToWindow()) any.getViewTreeObserver().opti$focus(old, v);
+    }
+
+    public static boolean keyboardShown() {
+        return keyboard;
     }
 
     public static void keyboard(boolean on) {
