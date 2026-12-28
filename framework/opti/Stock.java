@@ -64,7 +64,7 @@ final class Stock {
             for (String w : ICONS[i].split("[|]")) {
                 if (!name.contains(w)) continue;
                 Vector v = new Vector(Theme.px(dp), Theme.px(dp), 24, 24);
-                v.add(ICONS[i + 1], color, 0, 0);
+                v.add(ICONS[i + 1], color, 0, 0, null);
                 return v;
             }
         }

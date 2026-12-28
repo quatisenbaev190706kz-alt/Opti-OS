@@ -7,7 +7,11 @@ public class InflateException extends RuntimeException {
         super(s);
     }
 
-    public InflateException(String s, Throwable t) {
-        super(s, t);
+    public InflateException(String s, Throwable cause) {
+        super(s, cause);
+    }
+
+    public InflateException(Throwable cause) {
+        super(cause);
     }
 }

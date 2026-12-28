@@ -51,6 +51,10 @@ public class Handler {
         return Message.obtain(this, what, obj);
     }
 
+    public final Message obtainMessage(int what, int arg1, int arg2, Object obj) {
+        return Message.obtain(this, what, arg1, arg2, obj);
+    }
+
     public final Message obtainMessage(int what, int arg1, int arg2) {
         Message m = Message.obtain(this, what);
         m.arg1 = arg1;
@@ -90,6 +94,36 @@ public class Handler {
 
     public final boolean postAtTime(Runnable r, long when) {
         return sendMessageAtTime(Message.obtain(this, r), when);
+    }
+
+    public final boolean postAtTime(Runnable r, Object token, long when) {
+        Message m = Message.obtain(this, r);
+        m.obj = token;
+        return sendMessageAtTime(m, when);
+    }
+
+    public final boolean postAtFrontOfQueue(Runnable r) {
+        return sendMessageAtTime(Message.obtain(this, r), 0);
+    }
+
+    public final boolean sendMessageAtFrontOfQueue(Message m) {
+        return sendMessageAtTime(m, 0);
+    }
+
+    public final boolean sendEmptyMessageAtTime(int what, long when) {
+        return sendMessageAtTime(obtainMessage(what), when);
+    }
+
+    public final void removeCallbacks(Runnable r, Object token) {
+        looper.remove(this, r, 0, token, false);
+    }
+
+    public final void removeMessages(int what, Object obj) {
+        looper.remove(this, null, what, obj, false);
+    }
+
+    public String getMessageName(Message m) {
+        return m.callback != null ? m.callback.getClass().getName() : "0x" + Integer.toHexString(m.what);
     }
 
     public final void removeCallbacks(Runnable r) {

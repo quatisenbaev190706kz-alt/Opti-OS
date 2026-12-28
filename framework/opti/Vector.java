@@ -2,6 +2,7 @@ package opti;
 
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
@@ -23,8 +24,12 @@ public class Vector extends Drawable {
         this.vh = vh;
     }
 
-    void add(String data, int fill, int stroke, float strokeWidth) {
+    void add(String data, int fill, int stroke, float strokeWidth, Matrix m) {
         Path p = parse(data);
+        if (m != null) {
+            p.transform(m);
+            strokeWidth = m.mapRadius(strokeWidth);
+        }
         for (int i = 0; i < 2; i++) {
             Paint q = new Paint();
             q.setColor(i == 0 ? fill : stroke);
@@ -48,16 +53,23 @@ public class Vector extends Drawable {
 
     public void setAlpha(int a) {
         alpha = a;
+        invalidateSelf();
     }
 
-    public void setColorFilter(ColorFilter f) {}
+    public int getAlpha() {
+        return alpha;
+    }
 
     public void draw(Canvas c) {
         c.save();
         c.translate(getBounds().left, getBounds().top);
         c.scale(getBounds().width() / vw, getBounds().height() / vh);
         c.opti$fade(alpha / 255f);
-        for (int i = 0; i < paths.size(); i++) c.drawPath(paths.get(i), paints.get(i));
+        ColorFilter f = opti$filter();
+        for (int i = 0; i < paths.size(); i++) {
+            paints.get(i).setColorFilter(f);
+            c.drawPath(paths.get(i), paints.get(i));
+        }
         c.restore();
     }
 
