@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Weather</string>
+    <string name="city">City</string>
+    <string name="find">Find</string>
+    <string name="retry">Try again</string>
+    <string name="start">Type the name of a city\nto see its weather.</string>
+    <string name="feels">Feels like %1$s</string>
+    <string name="humidity">Humidity</string>
+    <string name="wind">Wind</string>
+    <string name="percent">%1$d%%</string>
+    <string name="speed">%1$d m/s</string>
+    <string name="today">Today</string>
+    <string name="updated">Updated %1$s</string>
+    <string name="not_found">There is no city called “%1$s”.</string>
+    <string name="offline">No connection. The weather will load when the network is back.</string>
+    <string name="denied">This app may not use the network. Allow it in the settings.</string>
+    <string name="failed">The weather service does not answer: %1$s</string>
+    <string name="source">Data: Open-Meteo.com</string>
+    <string-array name="sky">
+        <item>Clear</item>
+        <item>Partly cloudy</item>
+        <item>Overcast</item>
+        <item>Fog</item>
+        <item>Drizzle</item>
+        <item>Rain</item>
+        <item>Snow</item>
+        <item>Thunderstorm</item>
+    </string-array>
+</resources>

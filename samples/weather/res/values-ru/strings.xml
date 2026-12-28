@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Погода</string>
+    <string name="city">Город</string>
+    <string name="find">Найти</string>
+    <string name="retry">Повторить</string>
+    <string name="start">Введите название города,\nчтобы узнать погоду.</string>
+    <string name="feels">Ощущается как %1$s</string>
+    <string name="humidity">Влажность</string>
+    <string name="wind">Ветер</string>
+    <string name="percent">%1$d%%</string>
+    <string name="speed">%1$d м/с</string>
+    <string name="today">Сегодня</string>
+    <string name="updated">Обновлено %1$s</string>
+    <string name="not_found">Города «%1$s» нет в базе.</string>
+    <string name="offline">Нет связи. Погода загрузится, когда сеть появится.</string>
+    <string name="denied">Приложению запрещена сеть. Разрешите её в настройках.</string>
+    <string name="failed">Сервис погоды не отвечает: %1$s</string>
+    <string name="source">Данные: Open-Meteo.com</string>
+    <string-array name="sky">
+        <item>Ясно</item>
+        <item>Переменная облачность</item>
+        <item>Пасмурно</item>
+        <item>Туман</item>
+        <item>Морось</item>
+        <item>Дождь</item>
+        <item>Снег</item>
+        <item>Гроза</item>
+    </string-array>
+</resources>

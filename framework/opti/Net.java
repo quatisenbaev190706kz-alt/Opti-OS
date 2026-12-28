@@ -92,6 +92,14 @@ public final class Net {
         return ask(host, 0, RESOLVE, 0).addresses.split(" ");
     }
 
+    /** Whether there is a network now. */
+    public static boolean online() {
+        Net n = watch();
+        String s = n.report(end(1000));
+        n.end();
+        return s != null && s.startsWith("3\t");
+    }
+
     /** Only for report(). */
     public static Net watch() {
         Net n = new Net();

@@ -17,6 +17,8 @@ server() { # name authority host dates...
 server good ca DNS:localhost,IP:127.0.0.1 -days 30
 server wrong ca DNS:elsewhere.example -days 30
 server stranger other DNS:localhost -days 30
+# For tests/weather.py.
+server weather ca DNS:api.open-meteo.com,DNS:geocoding-api.open-meteo.com -days 30
 # x509 -not_before is new in OpenSSL 3.4, so this one goes through "ca".
 new expired -out expired.csr
 printf 'subjectAltName=DNS:localhost\nbasicConstraints=CA:FALSE\n' > expired.ext

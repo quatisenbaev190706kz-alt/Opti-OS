@@ -37,6 +37,8 @@ struct Net {
     addr: String,
     gateway: String,
     dns: String,
+    /// `dns` is what the user has entered, not what the network says
+    own_dns: bool,
     proxy: String,
 }
 
@@ -103,8 +105,8 @@ impl Settings {
 
     fn news(&mut self) {
         match self.watch.as_ref().map(net::finish) {
-            Some(Ok((NetEvt::Status { state, iface, mac, addr, gateway, dns, proxy, .. }, _))) => {
-                self.net = Net { state, iface, mac, addr, gateway, dns, proxy };
+            Some(Ok((NetEvt::Status { state, iface, mac, addr, gateway, dns, own_dns, proxy, .. }, _))) => {
+                self.net = Net { state, iface, mac, addr, gateway, dns, own_dns, proxy };
             }
             Some(Ok(_)) | None => {}
             Some(Err(_)) => self.watch = None,
@@ -153,7 +155,7 @@ impl Settings {
             ("proxy", Icon::Next, ui.t("Прокси-сервер", "Proxy server"), &proxy),
         ] {
             if ui.row(R::new(0.0, y, w, 68.0), Some(icon), title, v) {
-                let old = if key == "dns" { &self.net.dns } else { &self.net.proxy };
+                let old = if key == "proxy" { &self.net.proxy } else if self.net.own_dns { &self.net.dns } else { "" };
                 self.edit = Some((key, TextEdit::new(old)));
             }
             y += 68.0;
@@ -239,14 +241,15 @@ impl Settings {
         ui.clip(area, |ui| {
             for (i, a) in self.apps.iter().enumerate() {
                 let r = R::new(0.0, area.y + i as f32 * 64.0 - off, w, 64.0);
-                let kind = if a.removable { "APK" } else { ui.t("встроенное", "built in") };
-                let run = if a.running { ui.t(" · запущено", " · running") } else { "" };
-                let web = match a.net {
-                    '1' => ui.t(" · интернет", " · internet"),
-                    '0' => ui.t(" · без интернета", " · no internet"),
-                    _ => "",
+                // What fits next to the three buttons.
+                let kind = match a.net {
+                    '1' => ui.t("интернет", "internet"),
+                    '0' => ui.t("без интернета", "no internet"),
+                    _ if a.removable => "APK",
+                    _ => ui.t("встроенное", "built in"),
                 };
-                ui.row(R::new(0.0, r.y, w - 100.0, 64.0), Some(Icon::Package), &a.name, &format!("{kind}{web}{run}"));
+                let run = if a.running { ui.t(" · запущено", " · running") } else { "" };
+                ui.row(R::new(0.0, r.y, w - if a.net == '-' { 100.0 } else { 148.0 }, 64.0), Some(Icon::Package), &a.name, &format!("{kind}{run}"));
                 if a.net != '-' {
                     let c = if a.net == '1' { ui.th.accent } else { ui.th.dim };
                     if ui.icon_button(R::new(w - 152.0, r.y + 8.0, 48.0, 48.0), Icon::Net, c) {

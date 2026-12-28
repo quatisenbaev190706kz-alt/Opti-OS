@@ -813,7 +813,10 @@ impl Shell {
                     self.adopt(pid, c);
                 }
             }
-            InitEvt::Exited { pid, status } => self.forget_task(pid, status),
+            InitEvt::Exited { pid, status } => {
+                self.forget_task(pid, status);
+                self.send_apps("settings");
+            }
             InitEvt::Packages { list } => {
                 self.apps.retain(|a| !a.removable);
                 const HUES: [u32; 6] = [0xff6b4aa0, 0xff1d7f8c, 0xffa8472f, 0xff3c6e1f, 0xff2b5fb0, 0xff8f3a78];

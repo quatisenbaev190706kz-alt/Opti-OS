@@ -176,7 +176,7 @@ messages! {
         Failed { kind: u8, text: String },
         /// state: 0 off, 1 no network, 2 connecting, 3 connected.
         /// `allowed`: whether the asking app may use the network.
-        Status { state: u8, allowed: bool, iface: String, mac: String, addr: String, gateway: String, dns: String, proxy: String },
+        Status { state: u8, allowed: bool, iface: String, mac: String, addr: String, gateway: String, dns: String, own_dns: bool, proxy: String },
     }
 }
 

@@ -111,6 +111,11 @@ fn tunnel(s: &mut TcpStream, host: &str, port: u16, end: u64) -> Result<(), Fail
     }
 }
 
+/// The name servers from the settings.
+fn own(dns: &str) -> Vec<Ipv4Addr> {
+    dns.split([' ', ',']).filter_map(|s| s.parse().ok()).collect()
+}
+
 impl Net {
     pub fn new(builtin: Vec<u32>, wake: OwnedFd) -> Net {
         Net {
@@ -162,12 +167,13 @@ impl Net {
             addr: lease.map_or(String::new(), |a| format!("{}/{}", a.addr, u32::from(a.mask).count_ones())),
             gateway: lease.and_then(|a| a.gateway).map_or(String::new(), |g| g.to_string()),
             dns: self.servers().iter().map(|s| s.ip().to_string()).collect::<Vec<_>>().join(" "),
+            own_dns: !own(&cfg.dns).is_empty(),
             proxy: cfg.proxy,
         }
     }
 
     fn servers(&self) -> Vec<SocketAddr> {
-        let own: Vec<Ipv4Addr> = self.cfg.lock().unwrap().dns.split([' ', ',']).filter_map(|s| s.parse().ok()).collect();
+        let own = own(&self.cfg.lock().unwrap().dns);
         let v = if own.is_empty() { self.link.lock().unwrap().lease.as_ref().map_or(vec![], |l| l.dns.clone()) } else { own };
         v.into_iter().map(|a| SocketAddr::from((a, 53))).collect()
     }

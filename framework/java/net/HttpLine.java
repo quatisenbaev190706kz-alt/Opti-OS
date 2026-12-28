@@ -38,7 +38,8 @@ final class HttpLine {
         HttpLine l;
         while ((l = take(key, maxIdle)) != null) {
             // Anything to read while nothing was asked: the server has hung up.
-            if (!l.net.ready()) {
+            // Without a network the connection would only fail after a long wait.
+            if (!l.net.ready() && Net.online()) {
                 l.used = true;
                 l.timeout = readTimeout;
                 return l;
